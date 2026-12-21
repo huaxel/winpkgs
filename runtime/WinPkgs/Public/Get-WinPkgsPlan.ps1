@@ -56,18 +56,25 @@ function Get-WinPkgsPlan {
         }
 
         if ($prune['files']) {
-            $declared = @($resources | Where-Object { $_['type'] -eq 'winpkgs/file' } | ForEach-Object { ConvertTo-WinPkgsPathKey -Dir $_['properties']['target'] })
+            $declared = @($resources | Where-Object { $_['type'] -eq 'winpkgs/file' } | ForEach-Object { ConvertTo-WinPkgsFileKey -Target $_['properties']['target'] })
             foreach ($target in @($state['owned']['files'])) {
-                if ((ConvertTo-WinPkgsPathKey -Dir $target) -in $declared) { continue }
+                $key = ConvertTo-WinPkgsFileKey -Target $target
+                if ($key -in $declared) { continue }
+                # Declared files are written before anything is pruned, so an
+                # owned path that holds a declared one, or lies inside one, is
+                # not deleted: that would take the declared file with it. It is
+                # only forgotten; what is declared there is managed now.
+                $overlap = @($declared | Where-Object { $_.StartsWith("$key\") -or $key.StartsWith("$_\") })
+                $forget = $overlap.Count -gt 0
                 [pscustomobject]@{
                     Type     = 'winpkgs/file'
                     Id       = $target
                     Kind     = $kind
                     Action   = 'remove'
-                    Detail   = 'created by winpkgs, no longer declared'
+                    Detail   = if ($forget) { 'created by winpkgs, no longer declared; overlaps a declared file, so it is kept and forgotten' } else { 'created by winpkgs, no longer declared' }
                     Resource = @{
                         type = 'winpkgs/file'; id = $target; scope = $scope
-                        properties = @{ target = $target; source = $null }
+                        properties = @{ target = $target; source = $null; forget = $forget }
                     }
                     Current  = $null
                 }
