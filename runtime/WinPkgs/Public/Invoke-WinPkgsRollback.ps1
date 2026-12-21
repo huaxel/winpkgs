@@ -57,14 +57,15 @@ function Invoke-WinPkgsRollback {
 }
 
 function Assert-WinPkgsAdministratorOwned {
-    # A system generation's runtime runs elevated. What it runs from must have
-    # been made by an administrator -- SYSTEM, Administrators, or this user, who
+    # A system generation's runtime runs elevated, and the system state decides
+    # what an elevated prune deletes. What either comes from must have been
+    # made by an administrator -- SYSTEM, Administrators, or this user, who
     # approves the elevation anyway -- and not by another user, as %ProgramData%
-    # allowed before the state directory was protected.
-    param([Parameter(Mandatory)][string]$Path)
+    # allows wherever winpkgs has not protected it.
+    param([Parameter(Mandatory)][string]$Path, [string]$Use = 'run')
     $owner = (Get-Acl -LiteralPath $Path).GetOwner([Security.Principal.SecurityIdentifier]).Value
     $trusted = @('S-1-5-18', 'S-1-5-32-544', [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
     if ($owner -notin $trusted) {
-        throw "Refusing to run $Path elevated: its owner is $owner, not an administrator"
+        throw "Refusing to $Use $Path elevated: its owner is $owner, not an administrator. Delete it, or take ownership of it as an administrator, if it is yours"
     }
 }
