@@ -391,7 +391,7 @@ what lets media be rebuilt after upstream deletes a release.
 
 | About | Options | Precedent |
 |---|---|---|
-| the tool: identity, state, its own installs | `winpkgs.name`, `.kind`, `.generations`, `.prune`, `.cli`, `.powershell`, `.substitutions`, `.homes`, `.machinePackages` | `nix.*`, `programs.home-manager` |
+| the tool: identity, state, its own installs | `winpkgs.name`, `.kind`, `.generations`, `.prune`, `.cli`, `.powershell`, `.substitutions`, `.homes`, `.machinePackages`, `.groups` | `nix.*`, `programs.home-manager` |
 | Windows, the OS being configured | `windows.explorer`, `.taskbar`, `.theme`, `.privacy`, `.keyboard`, `.developer`; the escape hatches `windows.registry`, `.registryKeys`, `.files` beside them | nix-darwin `system.defaults.*` with `CustomUserPreferences` next to it |
 | the installer that is not Nix | `winget.packages` | `homebrew.*` |
 | the distro on the machine | `wsl.*` | `virtualisation.*` |
@@ -968,9 +968,13 @@ Groups and accounts are never created; one that is missing is an error naming
 it. Membership lands in the logon token at the next sign-in, which the plan
 says, since "applied but nothing changed" is the obvious confusion. Group
 members are applied with services, after installs, because the group may be
-one an installer creates. Exporting a user's groups from their home
-configuration through `winpkgs.homes`, the way `machinePackages` travel, is
-the natural next step and not done yet.
+one an installer creates. A user's groups are declared in their home
+configuration (`winpkgs.groups`), the way `machinePackages` travel: the
+system configuration that lists the home in `winpkgs.homes` adds the user --
+the part of `winpkgs.name` before the `@` -- to each group in
+`windows.localGroups`, elevated, because a home apply cannot change local
+group membership. A home whose name has no `<user>@<host>` form is refused
+when it declares groups, since its user cannot be known.
 
 **Registry keys are double-quoted with doubled backslashes.** The first draft
 used indented strings (`''HKCU\Software\...''`) as attribute names; Nix does

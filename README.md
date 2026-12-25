@@ -223,6 +223,15 @@ leaves the list; one that was already there is left alone; neither groups nor
 accounts are created. Membership reaches a user's logon token at their next
 sign-in, and the plan says so.
 
+A home configuration never elevates, so the user's groups are declared there and
+applied by the system configuration that lists the home in `winpkgs.homes` (the
+user is the part of `winpkgs.name` before the `@`):
+
+```nix
+# home.nix
+winpkgs.groups = [ "Hyper-V Administrators" "docker-users" ];
+```
+
 The configuration can also carry the machine's NixOS-WSL distro, so one host
 declaration and one command cover both:
 
