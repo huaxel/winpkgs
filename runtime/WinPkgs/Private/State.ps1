@@ -47,6 +47,26 @@ function Move-WinPkgsLegacyState {
     $legacy = @('state.json', 'generations') | Where-Object { Test-Path -LiteralPath (Join-Path $From $_) }
     if ($legacy.Count -eq 0) { return $true }
     if ((Test-Path -LiteralPath (Join-Path $Into 'state.json')) -or (Test-Path -LiteralPath (Join-Path $Into 'generations'))) { return $true }
+    if ($Kind -eq 'system') {
+        # %ProgramData%\winpkgs is not protected, and any user can create files
+        # in it: what another user put there is not machine state, and taking
+        # it in would hand them the ledger prune trusts and the closures that
+        # run elevated. Only what administrators made is moved.
+        try {
+            foreach ($item in $legacy) {
+                $path = Join-Path $From $item
+                Assert-WinPkgsAdministratorOwned -Path $path -Use 'take in'
+                if (Test-Path -LiteralPath $path -PathType Container) {
+                    foreach ($below in @(Get-ChildItem -LiteralPath $path -Recurse -Force)) {
+                        Assert-WinPkgsAdministratorOwned -Path $below.FullName -Use 'take in'
+                    }
+                }
+            }
+        } catch {
+            Write-Warning "[$Kind] ignoring the pre-split state in $($From): $($_.Exception.Message)"
+            return $true
+        }
+    }
     try {
         New-Item -ItemType Directory -Force -Path $Into | Out-Null
         foreach ($item in $legacy) {
@@ -80,6 +100,13 @@ function Protect-WinPkgsStateDir {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Path)
 
+    # Protected or not, a directory another user made is theirs: they may have
+    # protected it themselves, granting themselves whatever they like. So it,
+    # and the directory holding it -- whose owner can rename it away and put
+    # another in its place -- must have been made by an administrator.
+    foreach ($p in @((Split-Path -Parent $Path), $Path)) {
+        if ($p -and (Test-Path -LiteralPath $p)) { Assert-WinPkgsAdministratorOwned -Path $p -Use 'keep machine state in' }
+    }
     New-Item -ItemType Directory -Force -Path $Path | Out-Null
     if ((Get-Acl -LiteralPath $Path).AreAccessRulesProtected) { return }
     # A fresh object rather than the directory's own: Set-Acl then writes the
@@ -405,7 +432,11 @@ function New-WinPkgsGeneration {
         $to = Join-Path $closure $name
         [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($to))
         $same = $kept[$Manifest['files'][$name]]
-        if ($same -and [WinPkgs.Native.Kernel32]::CreateHardLinkW($to, $same, [IntPtr]::Zero)) { continue }
+        # A kept file is linked only when its content is still what the
+        # manifest that names it says: a manifest is a claim, and linking on
+        # its word would put whatever the file now holds into this closure.
+        if ($same -and (Get-WinPkgsStreamHash -Path $same) -eq $Manifest['files'][$name] -and
+            [WinPkgs.Native.Kernel32]::CreateHardLinkW($to, $same, [IntPtr]::Zero)) { continue }
         $from = if ($name -eq 'config.json') { $Path } else { Join-Path $root $name }
         [IO.File]::Copy($from, $to)
     }

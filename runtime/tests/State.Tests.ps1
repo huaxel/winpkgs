@@ -47,3 +47,70 @@ Describe 'the system state directory is writable by administrators only' {
         (Get-Acl -LiteralPath $Dir).Sddl | Should -Be $before
     }
 }
+
+Describe 'machine state another user made is never trusted' {
+    BeforeAll {
+        # An owner that is neither SYSTEM, Administrators nor this user: Users.
+        function Set-ForeignOwnerMock {
+            Mock -ModuleName WinPkgs Assert-WinPkgsAdministratorOwned {
+                throw "Refusing to $Use $Path elevated: its owner is S-1-5-32-545, not an administrator"
+            }
+        }
+    }
+
+    It 'refuses a system state directory another user made, protected or not' {
+        Set-ForeignOwnerMock
+        $dir = Join-Path $TestDrive 'planted\system'
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        { & (Get-Module WinPkgs) { param($d) Protect-WinPkgsStateDir -Path $d } $dir } |
+            Should -Throw '*Refusing to keep machine state in*S-1-5-32-545*'
+    }
+
+    It 'ignores pre-split state another user planted, rather than taking it in' {
+        Set-ForeignOwnerMock
+        $from = Join-Path $TestDrive 'legacy'
+        $into = Join-Path $from 'system'
+        New-Item -ItemType Directory -Force -Path (Join-Path $from 'generations\001') | Out-Null
+        '{ "owned": { "files": [ "C:/Windows/System32" ] } }' | Set-Content -LiteralPath (Join-Path $from 'state.json')
+        $moved = & (Get-Module WinPkgs) { param($f, $i) Move-WinPkgsLegacyState -From $f -Into $i -Kind system } $from $into 3>$null
+        $moved | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $into 'state.json') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $from 'state.json') | Should -BeTrue
+    }
+
+    It 'still takes in pre-split state administrators made' {
+        Mock -ModuleName WinPkgs Assert-WinPkgsAdministratorOwned { }
+        $from = Join-Path $TestDrive 'legacy-admin'
+        $into = Join-Path $from 'system'
+        New-Item -ItemType Directory -Force -Path (Join-Path $from 'generations\001') | Out-Null
+        '{}' | Set-Content -LiteralPath (Join-Path $from 'state.json')
+        & (Get-Module WinPkgs) { param($f, $i) Move-WinPkgsLegacyState -From $f -Into $i -Kind system } $from $into | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $into 'state.json') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $into 'generations\001') | Should -BeTrue
+    }
+}
+
+Describe 'a new generation links only files whose content is what their manifest says' {
+    BeforeAll {
+        $env:WINPKGS_STATE_DIR = Join-Path $TestDrive 'link-state'
+        $Closure = Join-Path $TestDrive 'link-closure'
+        New-Item -ItemType Directory -Force -Path (Join-Path $Closure 'runtime') | Out-Null
+        Set-Content -LiteralPath (Join-Path $Closure 'config.json') -Value '{"version":2}' -NoNewline
+        Set-Content -LiteralPath (Join-Path $Closure 'runtime\winpkgs.ps1') -Value 'real runtime' -NoNewline
+    }
+    AfterAll { Remove-Item Env:\WINPKGS_STATE_DIR -ErrorAction SilentlyContinue }
+
+    It 'copies instead of linking to a kept file that no longer matches its hash' {
+        $manifest = & (Get-Module WinPkgs) { param($p) Get-WinPkgsClosureManifest -Path $p } (Join-Path $Closure 'config.json')
+        # A generation whose manifest claims the real hashes for files that hold something else.
+        $planted = Join-Path $env:WINPKGS_STATE_DIR 'home\generations\001'
+        New-Item -ItemType Directory -Force -Path (Join-Path $planted 'closure\runtime') | Out-Null
+        Set-Content -LiteralPath (Join-Path $planted 'closure\config.json') -Value '{"planted":true}' -NoNewline
+        Set-Content -LiteralPath (Join-Path $planted 'closure\runtime\winpkgs.ps1') -Value 'planted runtime' -NoNewline
+        $manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $planted 'manifest.json')
+
+        $dir = & (Get-Module WinPkgs) { param($p, $m) New-WinPkgsGeneration -Kind home -Path $p -Manifest $m -Number 2 } (Join-Path $Closure 'config.json') $manifest
+        Get-Content -LiteralPath (Join-Path $dir 'closure\runtime\winpkgs.ps1') -Raw | Should -Be 'real runtime'
+        Get-Content -LiteralPath (Join-Path $dir 'closure\config.json') -Raw | Should -Be '{"version":2}'
+    }
+}
