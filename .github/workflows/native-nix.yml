@@ -1,47 +1,17 @@
-# Temporary experiment, not for main: does a native nix.exe evaluate winpkgs?
+# Temporary experiment: the installation guide, followed to the letter.
 name: native-nix
 on:
   push:
     branches: [test/native-nix]
 permissions:
   contents: read
-env:
-  NIX_REV: ee87bd6f9a465efa8df04d47cbda5c1109c00d36
-  WINPKGS_REV: ccf7dbd13ee4eec431db2a33a7008eb810e007d5
 jobs:
-  build:
-    name: cross-build nix.exe
-    runs-on: ubuntu-latest
-    timeout-minutes: 300
-    steps:
-      - uses: actions/checkout@v4
-      - uses: DeterminateSystems/nix-installer-action@main
-      - uses: DeterminateSystems/magic-nix-cache-action@v14
-      - name: Reference manifests, from Linux
-        run: |
-          mkdir reference
-          for k in system home; do nix eval --impure --json --file experiment/$k.nix > reference/$k.json; done
-      - name: nix.exe
-        run: |
-          nix build "github:NixOS/nix/$NIX_REV#nix-cli-x86_64-w64-mingw32" -o nix-cli --print-build-logs
-          cp -rL --no-preserve=mode nix-cli/bin nix-bin
-          ls -la nix-bin
-      - uses: actions/upload-artifact@v4
-        with: { name: nix-bin, path: nix-bin }
-      - uses: actions/upload-artifact@v4
-        with: { name: reference, path: reference }
   windows:
-    name: evaluate on Windows
-    needs: build
     runs-on: windows-latest
-    timeout-minutes: 150
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: { name: nix-bin, path: nix-bin }
-      - uses: actions/download-artifact@v4
-        with: { name: reference, path: reference }
-      - name: Stages
+      - name: Guide
         shell: pwsh
         run: ./experiment/run.ps1
       - uses: actions/upload-artifact@v4

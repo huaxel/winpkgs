@@ -1,82 +1,30 @@
-# Generated settings files, written without a build, read by the programs they are for.
+# Every code block of "Without WSL" in docs/content/installation.md, as written.
 $ErrorActionPreference = 'Continue'; $PSNativeCommandUseErrorActionPreference = $false
 New-Item -ItemType Directory -Force results | Out-Null
 $results = (Resolve-Path results).Path; $summary = "$results\summary.txt"
-$script:cliEnabled = 'false'; $cfg = 'C:\cfg'; $nix = (Resolve-Path nix-bin/nix.exe).Path; $cli = (Resolve-Path runtime/cli.ps1).Path
-$scoop = "$HOME\scoop"
-function Say([string]$s) { "SUMMARY $s" | Tee-Object $summary -Append | Write-Host }
-function Check([string]$what, [bool]$ok) { Say "$(if ($ok) { 'PASS' } else { 'FAIL' }) $what" }
-function Run([string]$log, [string[]]$a) {
-    $t = [Diagnostics.Stopwatch]::StartNew()
-    & pwsh -NoProfile -File $cli @a -Flake $cfg -Nix $nix -System ci -Home "$env:USERNAME@ci" *> "$results\$log.log"; $c = $LASTEXITCODE
-    Add-Content "$results\$log.log" "exit=$c secs=$([int]$t.Elapsed.TotalSeconds)"
-    Write-Host "::group::$log"; Get-Content "$results\$log.log" | Write-Host; Write-Host '::endgroup::'
-    return $c
-}
-function Quiet([string]$log) { [bool](Select-String -Path "$results\$log.log" -Pattern '0 to create, 0 to update, 0 to delete, 0 to remove') }
-function Ver([string]$app) { $m = "$scoop\apps\$app\current\scoop-manifest.json"; if (Test-Path $m) { (Get-Content $m -Raw | ConvertFrom-Json).version } }
-New-Item -ItemType Directory $cfg | Out-Null
-function Write-Flake([string]$body) {
-    [IO.File]::WriteAllText("$cfg\flake.nix", @"
-{
-  inputs.winpkgs.url = "github:huaxel/winpkgs/$env:WINPKGS_REV";
-  $script:inputs
-  outputs = { self, winpkgs }: {
-    windowsConfigurations.ci = winpkgs.lib.windowsSystem {
-      modules = [ ({ pkgs, ... }: { winpkgs.name = "ci"; winpkgs.backend = "scoop"; environment.systemPackages = [ pkgs.just ]; }) ];
-    };
-    windowsHomeConfigurations."$env:USERNAME@ci" = winpkgs.lib.homeConfiguration {
-      modules = [ ({ pkgs, ... }: {
-        winpkgs.name = "$env:USERNAME@ci";
-        winpkgs.powershell.ensure = false;
-        winpkgs.cli.enable = $script:cliEnabled;
-        $body
-      }) ];
-    };
-  };
-}
-"@)
-}
-
-# As on a machine without git: whether Scoop can add a bucket then is the point.
-$env:Path = ($env:Path -split ';' | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'git.exe')) }) -join ';'
-Say "git on PATH before: $([bool](Get-Command git -ErrorAction SilentlyContinue))"
-for ($try = 1; $try -le 5; $try++) {
-    try { Invoke-RestMethod https://get.scoop.sh -OutFile results\install-scoop.ps1 -ErrorAction Stop; break } catch { Start-Sleep -Seconds 10 }
-}
-if (-not (Test-Path results\install-scoop.ps1)) { throw 'could not download the Scoop installer' }
-& powershell -NoProfile -ExecutionPolicy Bypass -File results\install-scoop.ps1 -RunAsAdmin *> "$results\install-scoop.log"
-function Has([string]$app) { Test-Path "$scoop\apps\$app\current" }
-function Runs([string]$exe) { $null = & "$scoop\shims\$exe.exe" --version 2>&1; $LASTEXITCODE -eq 0 }
-
-
-& powershell -NoProfile -ExecutionPolicy Bypass -File runtime\bootstrap.ps1 *> "$results\0-bootstrap.log"
-$body = @'
-        winpkgs.backend = "scoop";
-        programs.git.enable = true;
-        programs.btop = { enable = true; settings = { vim_keys = true; update_ms = 1234; }; };
-        home.packages = [ pkgs.nerd-fonts.jetbrains-mono pkgs.inter pkgs.roboto pkgs.hack-font ];
-'@
-Write-Flake $body
-function Families { Add-Type -AssemblyName System.Drawing; (New-Object System.Drawing.Text.InstalledFontCollection).Families.Name }
-$before = & powershell -NoProfile -Command "Add-Type -AssemblyName System.Drawing; (New-Object System.Drawing.Text.InstalledFontCollection).Families.Name"
-Check 'none of the fonts are there before' (@($before | Where-Object { $_ -match 'JetBrainsMono|^Inter|^Hack' }).Count -eq 0)
-Check 'home switch with fonts, no WSL, no build' ((Run '1-switch' @('home', 'switch')) -eq 0)
-$after = & powershell -NoProfile -Command "Add-Type -AssemblyName System.Drawing; (New-Object System.Drawing.Text.InstalledFontCollection).Families.Name"
-$after | Set-Content "$results\families.txt"
-foreach ($f in 'JetBrainsMono NF', 'Inter Variable Text', 'Hack') { Check "Windows lists the font $f" ($after -contains $f) }
-$files = @(Get-ChildItem "$env:LOCALAPPDATA\Microsoft\Windows\Fonts" -ErrorAction SilentlyContinue)
-Say "font files: $($files.Count)"
-Check 'every file the packages have: 96 + 3 + 20 + 4' ($files.Count -eq 123)
-$link = "$scoop\apps\btop\current\btop.conf"
-Check 'btop has our settings beside its program' ((Get-Content $link -Raw -ErrorAction SilentlyContinue) -match 'update_ms = 1234')
-$null = Run '2-plan' @('home', 'plan'); Check 'plan afterwards has nothing to do' (Quiet '2-plan')
-Write-Flake ($body -replace '1234', '4321' -replace ' pkgs.hack-font', '')
-Check 'change btop, drop a font' ((Run '3-switch' @('home', 'switch')) -eq 0)
-Check 'btop sees the change through the link' ((Get-Content $link -Raw -ErrorAction SilentlyContinue) -match 'update_ms = 4321')
-Check 'Hack is gone, the rest is not' (@(Get-ChildItem "$env:LOCALAPPDATA\Microsoft\Windows\Fonts").Count -eq 119)
-
-# The repository's own example, refused until now for its font and gh's settings.
-[IO.File]::WriteAllText("$cfg\flake.nix", "{ inputs.winpkgs.url = `"github:huaxel/winpkgs/$env:WINPKGS_REV`"; outputs = { winpkgs, ... }: { windowsHomeConfigurations.`"$env:USERNAME@ci`" = winpkgs.lib.homeConfiguration { modules = [ `"`${winpkgs}/example/home.nix`" ]; }; }; }")
-$null = Run '4-example' @('home', 'plan'); Check 'the example home configuration plans' ([bool](Select-String -Path "$results\4-example.log" -Pattern 'to create') -and [bool](Select-String -Path "$results\4-example.log" -Pattern '^exit=0'))
+function Check([string]$what, [bool]$ok) { "SUMMARY $(if ($ok) { 'PASS' } else { 'FAIL' }) $what" | Tee-Object $summary -Append | Write-Host }
+$text = [IO.File]::ReadAllText((Resolve-Path docs/content/installation.md).Path) -replace "`r", ''
+$section = [regex]::Match($text, '(?s)\n## Without WSL \(experimental\)\n(.*?)\n## ').Groups[1].Value
+$blocks = @([regex]::Matches($section, '(?s)```(powershell|nix)\n(.*?)```') | ForEach-Object { @{ kind = $_.Groups[1].Value; text = $_.Groups[2].Value } })
+Check "the guide has its blocks: $($blocks.kind -join ' ')" (($blocks.kind -join ' ') -eq 'powershell nix powershell')
+New-Item -ItemType Directory "$HOME\config" | Out-Null
+[IO.File]::WriteAllText("$HOME\config\flake.nix", $blocks[1].text)
+# One Windows PowerShell 5.1 session, as a person would have.
+$session = "Set-ExecutionPolicy -Scope Process Default -Force`n" + $blocks[0].text + "`n'HASH ' + (Get-FileHash `$zip).Hash`n" + $blocks[2].text
+[IO.File]::WriteAllText("$results\session.ps1", $session, (New-Object Text.UTF8Encoding $true))
+Get-Content "$results\session.ps1" -Raw | & powershell -NoProfile -Command - *> "$results\session.log"
+Get-Content "$results\session.log" | Write-Host
+$sums = (Invoke-WebRequest https://github.com/huaxel/winpkgs/releases/download/nix-windows-20261224/SHA256SUMS).Content
+if ($sums -is [byte[]]) { $sums = [Text.Encoding]::ASCII.GetString($sums) }
+$hash = (Select-String -Path "$results\session.log" -Pattern '^HASH (\w{64})').Matches[0].Groups[1].Value
+Check 'the download has the published hash' ([bool]$hash -and $sums -match "(?i)$hash  nix-windows-20261224-x86_64\.zip")
+$log = Get-Content "$results\session.log" -Raw
+Check 'plan listed, switch applied' ($log -match '\d+ to create' -and $log -match 'generation 1')
+Check 'JetBrains Mono installed' (@(Get-ChildItem "$env:LOCALAPPDATA\Microsoft\Windows\Fonts" -Filter 'JetBrains*' -ErrorAction SilentlyContinue).Count -gt 0)
+# The next terminal: PATH as it is now registered, and only the command.
+$env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+foreach ($p in 'rg', 'starship') { Check "$p runs" ([bool](Get-Command $p -ErrorAction SilentlyContinue) -and [bool](& $p --version)) }
+& cmd /c "winpkgs home switch" *> "$results\2.log"; $c = $LASTEXITCODE; Get-Content "$results\2.log" | Write-Host
+Check "winpkgs home switch, from cmd, with nothing named (exit $c)" ($c -eq 0 -and (Select-String -Path "$results\2.log" -Pattern 'already in desired state' -Quiet))
+& cmd /c "winpkgs flake update winpkgs/scoop-main" *> "$results\3.log"; Check "winpkgs flake update (exit $LASTEXITCODE)" ($LASTEXITCODE -eq 0)
 exit 0
