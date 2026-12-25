@@ -40,7 +40,10 @@ function Write-Flake([string]$body) {
 # As on a machine without git: whether Scoop can add a bucket then is the point.
 $env:Path = ($env:Path -split ';' | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'git.exe')) }) -join ';'
 Say "git on PATH before: $([bool](Get-Command git -ErrorAction SilentlyContinue))"
-Invoke-RestMethod https://get.scoop.sh -OutFile results\install-scoop.ps1
+for ($try = 1; $try -le 5; $try++) {
+    try { Invoke-RestMethod https://get.scoop.sh -OutFile results\install-scoop.ps1 -ErrorAction Stop; break } catch { Start-Sleep -Seconds 10 }
+}
+if (-not (Test-Path results\install-scoop.ps1)) { throw 'could not download the Scoop installer' }
 & powershell -NoProfile -ExecutionPolicy Bypass -File results\install-scoop.ps1 -RunAsAdmin *> "$results\install-scoop.log"
 function Has([string]$app) { Test-Path "$scoop\apps\$app\current" }
 function Runs([string]$exe) { $null = & "$scoop\shims\$exe.exe" --version 2>&1; $LASTEXITCODE -eq 0 }
