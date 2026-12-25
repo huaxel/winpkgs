@@ -1168,6 +1168,157 @@
                 echo ok > $out
               '';
 
+          # A file of `pkgs.formats` is written by evaluation for the manifest and
+          # built for the closure: read back, the two are the same. The values
+          # are the ones a serializer gets wrong.
+          generated =
+            let
+              tricky = {
+                empty = { };
+                none = [ ];
+                "quoted key.with \"dots\"" = "yes";
+                "" = "empty key";
+                bools = [
+                  true
+                  false
+                ];
+                words = [
+                  "yes"
+                  "null"
+                  "~"
+                  "1.0"
+                  "0o7"
+                  "2026-12-25"
+                  "<<"
+                  "- x"
+                  "a: b # c"
+                  "%VAR%"
+                  "C:\\x\\u0041"
+                  " padded "
+                  "\${x}"
+                ];
+                text = "two\n\tlines \"é\" 🦀\r\n";
+                controls = builtins.fromJSON ''"\\u0001\\u001b\\u007f\\u0085\\u009f\\u2028\\ufeff"'';
+                numbers = [
+                  0
+                  (-7)
+                  9007199254740993
+                ];
+                floats = [
+                  1.0
+                  0.1
+                  (-2.5)
+                  100000000000000000000.0
+                  0.0000001
+                ];
+                a.b.c.d = 1;
+                a.z = 2;
+                tables = [
+                  {
+                    name = "one";
+                    sub.x = 1;
+                    list = [ { y = 1; } ];
+                  }
+                  { }
+                  { name = "two"; }
+                ];
+                mixed = [
+                  [
+                    1
+                    [ { k = "v"; } ]
+                  ]
+                  [ ]
+                ];
+              };
+              nulls = tricky // {
+                nothing = null;
+                list = [
+                  null
+                  { x = null; }
+                ];
+              };
+              configuration =
+                extra:
+                (home [
+                  {
+                    winpkgs.name = "g@g";
+                    programs.gh.enable = true;
+                    programs.alacritty = {
+                      enable = true;
+                      settings.keyboard.bindings = [
+                        {
+                          key = "Q";
+                          chars = "\\u001d";
+                        }
+                      ];
+                    };
+                  }
+                  extra
+                ]).config.system.build;
+              files = configuration (
+                { pkgs, ... }:
+                {
+                  home.file = {
+                    "t.json".source = (pkgs.formats.json { }).generate "t" nulls;
+                    "null.json".source = (pkgs.formats.json { }).generate "n" null;
+                    "t.yaml".source = (pkgs.formats.yaml { }).generate "t" nulls;
+                    "list.yaml".source = (pkgs.formats.yaml { }).generate "l" nulls.list;
+                    "t12.yaml".source = (pkgs.formats.yaml_1_2 { }).generate "t" nulls;
+                    "t.toml".source = (pkgs.formats.toml { }).generate "t" tricky;
+                  };
+                }
+              );
+              # Not what the generators give: still to be built.
+              refused = configuration (
+                { pkgs, ... }:
+                {
+                  home.file = {
+                    "appended".source = ((pkgs.formats.json { }).generate "t" { }).overrideAttrs (o: {
+                      buildCommand = o.buildCommand + "echo >> $out";
+                    });
+                    "null.toml".source = (pkgs.formats.toml { }).generate "t" { x = null; };
+                  };
+                }
+              );
+            in
+            pkgs.runCommand "winpkgs-generated"
+              {
+                manifest = builtins.toJSON files.manifest;
+                needsBuild = lib.concatStringsSep "|" (
+                  files.manifest.needsBuild ++ [ "" ] ++ refused.manifest.needsBuild
+                );
+                passAsFile = [ "manifest" ];
+                nativeBuildInputs = [
+                  (pkgs.python3.withPackages (p: [
+                    p.pyyaml
+                    p.ruamel-yaml
+                  ]))
+                ];
+              }
+              ''
+                test "$needsBuild" = '|file %USERPROFILE%/appended|file %USERPROFILE%/null.toml' || { echo "$needsBuild"; exit 1; }
+                python3 - "$manifestPath" ${files.toplevel}/files <<'EOF'
+                import json, sys, tomllib, yaml
+                from ruamel.yaml import YAML
+                read = {"json": json.loads, "yaml": yaml.safe_load, "yml": yaml.safe_load, "toml": tomllib.loads}
+                yaml_1_2 = YAML(typ="safe", pure=True).load
+                seen = []
+                for f in json.load(open(sys.argv[1]))["files"]:
+                    kind = f["name"].rsplit(".", 1)[-1]
+                    if kind not in read or "text" not in f:
+                        continue
+                    reader = yaml_1_2 if f["target"].endswith("t12.yaml") else read[kind]
+                    built = open(f"{sys.argv[2]}/{f['name']}", newline="", encoding="utf-8").read()
+                    # As JSON: 1, 1.0 and True are equal in Python, and not the same.
+                    a, b = (json.dumps(reader(s), sort_keys=True, default=repr) for s in (f["text"], built))
+                    assert a == b, f"{f['target']}:\n{a}\n{b}\n{f['text']}"
+                    seen.append(f["target"])
+                print(seen)
+                assert len(seen) == 9, seen
+                EOF
+                echo ok > $out
+              '';
+
           # scoop.packages: each entry becomes a winpkgs/scoop resource with
           # its name, optional bucket, optional exact version pin, and the
           # scope of the configuration. The other scope is refused by name,
