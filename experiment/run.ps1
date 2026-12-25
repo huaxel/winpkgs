@@ -46,9 +46,13 @@ function Has([string]$app) { Test-Path "$scoop\apps\$app\current" }
 function Runs([string]$exe) { $null = & "$scoop\shims\$exe.exe" --version 2>&1; $LASTEXITCODE -eq 0 }
 
 $pk = 'programs.git.enable = true; home.packages = [ pkgs.ripgrep pkgs.neovim pkgs.lazygit pkgs.yq-go (pkgs.winpkgs.viaWinget pkgs.fd) (pkgs.winpkgs.fromScoop "extras/posh-git") ];'
-Write-Flake ('winpkgs.backend = "scoop"; ' + $pk)
+$lockBody = 'winpkgs.backend = "scoop"; ' + $pk + ' scoop.packages = [ "jq" ];'
+Write-Flake $lockBody
 & powershell -NoProfile -ExecutionPolicy Bypass -File runtime\bootstrap.ps1 *> "$results\0-bootstrap.log"
 Check 'backend scoop: home switch' ((Run '1-switch' @('home', 'switch')) -eq 0)
+$jqLocked = Ver jq
+Check 'jq is in Scoop and locked from the bucket input' ([bool]$jqLocked -and (Test-Path "$scoop\buckets\winpkgs\bucket\jq.json") -and ((Get-Content "$scoop\buckets\winpkgs\bucket\jq.json" -Raw | ConvertFrom-Json).version -eq $jqLocked))
+Check 'the locked manifest carries its hash' ([bool]((Get-Content "$scoop\buckets\winpkgs\bucket\jq.json" -Raw | ConvertFrom-Json).hash))
 Check 'git, ripgrep, neovim, lazygit, yq, posh-git are in Scoop' (@('git','ripgrep','neovim','lazygit','yq','posh-git' | Where-Object { -not (Has $_) }).Count -eq 0)
 Check 'they run' ((Runs git) -and (Runs rg) -and (Runs nvim) -and (Runs lazygit) -and (Runs yq))
 Check 'extras was added without being declared' (Test-Path "$scoop\buckets\extras")
@@ -64,4 +68,14 @@ Check 'the rest was uninstalled' (@('git','neovim','lazygit','yq','posh-git' | W
 Check 'SYSTEM switch, --global' ((Run '4-system' @('system', 'switch')) -eq 0)
 Check 'SYSTEM just is in the machine root' (Test-Path "$env:ProgramData\scoop\apps\just\current\just.exe")
 $null = Run '5-plan' @('system', 'plan'); Check 'SYSTEM plan afterwards has nothing to do' (Quiet '5-plan')
+
+Write-Flake ('winpkgs.backend = "scoop"; ' + $pk + ' scoop.packages = [ { name = "jq"; version = "1.7.1"; } ];')
+Check 'pin jq to 1.7.1' ((Run '6-pin' @('home', 'switch')) -eq 0)
+Check 'jq is pinned at 1.7.1, not the locked version' ((Ver jq) -eq '1.7.1' -and (Ver jq) -ne $jqLocked)
+Check 'locked manifest gone while pinned' (-not (Test-Path "$scoop\buckets\winpkgs\bucket\jq.json"))
+Write-Flake $lockBody
+Check 'back to the locked configuration' ((Run '7-relock' @('home', 'switch')) -eq 0)
+Check 'jq is back at the locked version' ((Ver jq) -eq $jqLocked)
+Check 'locked manifest restored' (Test-Path "$scoop\buckets\winpkgs\bucket\jq.json")
+$null = Run '8-plan' @('home', 'plan'); Check 'plan after relock has nothing to do' (Quiet '8-plan')
 exit 0
