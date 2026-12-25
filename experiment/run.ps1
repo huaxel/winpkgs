@@ -63,11 +63,16 @@ $body = @'
 Write-Flake $body
 Check 'home switch with generated settings, no WSL, no build' ((Run '1-switch' @('home', 'switch')) -eq 0)
 foreach ($v in 'XDG_CONFIG_HOME', 'STARSHIP_CONFIG', 'GH_CONFIG_DIR') { $x = [Environment]::GetEnvironmentVariable($v, 'User'); if ($x) { Set-Item "env:$v" $x }; Say "$v=$x" }
-$env:Path = "$scoop\shims;$env:Path"; [Console]::OutputEncoding = [Text.Encoding]::UTF8
+$env:Path = [Environment]::GetEnvironmentVariable("Path", "User") + ";$env:Path"; [Console]::OutputEncoding = [Text.Encoding]::UTF8
+$global:LASTEXITCODE = 0
 function Ask([string]$name, [scriptblock]$what, [string]$expect) {
-    $out = (& $what 2>&1 | Out-String); Set-Content "$results\ask-$name.log" $out
-    Check "$name reads its settings" ($out.Contains($expect))
+    # Errors apart: PowerShell's quote the line they come from, and $expect with it.
+    $ok = $true; $out = ''
+    try { $out = (& $what 2>"$results\ask-$name.err" | Out-String); $ok = $? -and $LASTEXITCODE -eq 0 } catch { $ok = $false; $out = "threw: $($_.Exception.Message)"; $expect = "`0" }
+    Set-Content "$results\ask-$name.log" $out
+    Check "$name reads its settings" ($ok -and $out.Contains($expect))
 }
+Ask 'CONTROL (must fail)' { nosuchprogram 'OK>' } 'OK>'
 Ask 'gh (YAML)' { gh config get git_protocol } 'ssh'
 Ask 'gh alias (YAML)' { gh alias list } 'pr checkout'
 Ask 'jj (TOML)' { jj config get user.name } 'Tëst "Q" User'
