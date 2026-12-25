@@ -4155,6 +4155,92 @@
                 echo ok > $out
               '';
 
+          # Groups a home declares travel to the system that lists it, as
+          # machinePackages do: the user is the part of winpkgs.name before the
+          # @, the group becomes a winpkgs/groupMember resource of the system,
+          # merging with direct windows.localGroups entries. A home whose name
+          # has no @ is refused when it declares groups.
+          home-groups =
+            let
+              alice = home [
+                {
+                  winpkgs.name = "alice@h";
+                  winpkgs.cli.enable = false;
+                  winpkgs.powershell.ensure = false;
+                  winpkgs.groups = [
+                    "Hyper-V Administrators"
+                    "docker-users"
+                  ];
+                }
+              ];
+              bob = home [
+                {
+                  winpkgs.name = "bob@h";
+                  winpkgs.cli.enable = false;
+                  winpkgs.powershell.ensure = false;
+                  winpkgs.groups = [ "docker-users" ];
+                }
+              ];
+              theSystem = sys [
+                {
+                  winpkgs.name = "h";
+                  winpkgs.homes = [
+                    alice
+                    bob
+                  ];
+                  windows.localGroups.docker-users.members = [ "direct" ];
+                }
+              ];
+              unnamedHome = home [
+                {
+                  winpkgs.name = "alice";
+                  winpkgs.groups = [ "docker-users" ];
+                }
+              ];
+              unnamedRefusal = failed (sys [
+                {
+                  winpkgs.name = "h";
+                  winpkgs.homes = [ unnamedHome ];
+                }
+              ]);
+              standaloneRefusal = failed unnamedHome;
+              namedWithoutGroups = sys [
+                {
+                  winpkgs.name = "h";
+                  winpkgs.homes = [
+                    (home [
+                      {
+                        winpkgs.name = "alice";
+                      }
+                    ])
+                  ];
+                }
+              ];
+            in
+            pkgs.runCommand "winpkgs-home-groups"
+              {
+                homeDoc = document alice;
+                systemDoc = document theSystem;
+                inherit unnamedRefusal standaloneRefusal;
+                ok = document namedWithoutGroups;
+                nativeBuildInputs = [ pkgs.jq ];
+              }
+              ''
+                p() { jq -r --arg id "$2" --arg p "$3" '.resources[] | select(.id == $id) | .properties[$p]' <<<"$1"; }
+                # The home holds no group resource itself: it cannot elevate.
+                test "$(jq -r '[.resources[] | select(.type == "winpkgs/groupMember")] | length' <<<"$homeDoc")" = 0
+                # Both users of docker-users, plus the member declared directly.
+                test "$(p "$systemDoc" 'Group docker-users: alice' member)" = alice
+                test "$(p "$systemDoc" 'Group docker-users: bob' member)" = bob
+                test "$(p "$systemDoc" 'Group docker-users: direct' member)" = direct
+                test "$(p "$systemDoc" 'Group Hyper-V Administrators: alice' group)" = S-1-5-32-578
+                test "$(jq -r '[.resources[] | select(.type == "winpkgs/groupMember")] | length' <<<"$systemDoc")" = 4
+                case "$unnamedRefusal" in *"the home 'alice' declares groups"*"cannot be known"*) ;; *) echo "refusal: $unnamedRefusal"; exit 1 ;; esac
+                case "$standaloneRefusal" in *"the home 'alice' declares groups"*"cannot be known"*) ;; *) echo "standalone refusal: $standaloneRefusal"; exit 1 ;; esac
+                test "$(jq -r '[.resources[] | select(.type == "winpkgs/groupMember")] | length' <<<"$ok")" = 0
+                echo ok > $out
+              '';
+
           # The pre-reorganisation names (everything under winpkgs.*) still
           # evaluate to the same document, with a rename warning each.
           renames =

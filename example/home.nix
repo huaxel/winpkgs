@@ -67,4 +67,9 @@
   # overrides one of theirs.
   windows.registry."HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced".DontPrettyPath =
     1;
+
+  # Local groups this user belongs to. The home cannot change membership -- it
+  # never elevates -- so the system configuration listing this home adds the
+  # user to them in `windows.localGroups`.
+  winpkgs.groups = [ "docker-users" ];
 }
