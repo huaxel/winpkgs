@@ -1,11 +1,11 @@
-# Packages installed through Scoop, and the buckets they come from. Scoop has
-# no manifest tree to pin versions against here: an entry names the app and
-# optionally the bucket it comes from, and `version`, when given, is a pin the
-# installed version must equal.
+# Packages installed through Scoop, and the buckets they come from. An entry
+# names the app and optionally its bucket; the version is the locked bucket's
+# (`scoop.manifests`) or the entry's own, and the installed one must equal it.
 {
   lib,
   config,
   winpkgsKind,
+  winpkgsInputs,
   ...
 }:
 let
@@ -85,8 +85,10 @@ let
         description = ''
           Pin the installed version: an install at another version is changed
           to this one with `scoop install <app>@<version>` (and `scoop reset`
-          if Scoop leaves the old one current). `null` means present is
-          enough -- an installed app is not updated or downgraded.
+          if Scoop leaves the old one current). `null` takes the version, and
+          the manifest that installs it, from the locked bucket
+          (`scoop.manifests`), and changes an install at any other to it; for an
+          app no locked bucket has, or a nightly, present is enough.
         '';
       };
       scope = mkOption {
@@ -144,6 +146,43 @@ let
     ) byName
   );
 
+  # The locked manifest of an app, or null: from the bucket it names, else the
+  # first of `main` and the declared buckets that has it. The version is the
+  # manifest's, unless one is asked for: then only if it is the same.
+  lock =
+    p:
+    let
+      search =
+        if p.bucket != null then
+          [ p.bucket ]
+        else
+          [ "main" ] ++ knownBuckets ++ map (b: b.name) cfg.buckets ++ lib.attrNames cfg.manifests;
+      file = b: "${cfg.manifests.${b}}/bucket/${p.name}.json";
+      found = lib.findFirst (b: cfg.manifests ? ${b} && builtins.pathExists (file b)) null search;
+      text = builtins.readFile (file found);
+      inherit (builtins.fromJSON text) version;
+    in
+    if found == null || version == "nightly" then
+      p // { manifest = null; } // lib.optionalAttrs (found != null) { bucket = found; }
+    else if p.version != null && p.version != version then
+      p // { manifest = null; }
+    else
+      p
+      // {
+        inherit version;
+        bucket = found;
+        # It is installed from a bucket of winpkgs' own, so scripts it looks for
+        # beside itself are named where they are.
+        manifest = lib.replaceStrings [ "$bucketsdir\\\\$bucket" ] [ "$bucketsdir\\\\${found}" ] text;
+      };
+  resolved = map lock merged;
+  notInBucket = lib.filter (
+    p:
+    p.bucket != null
+    && cfg.manifests ? ${p.bucket}
+    && !(builtins.pathExists "${cfg.manifests.${p.bucket}}/bucket/${p.name}.json")
+  ) merged;
+
   # The buckets the packages come from, where Scoop knows them by name: added
   # without being declared. `main` is there from the start.
   knownBuckets = [
@@ -171,6 +210,7 @@ let
         name
         bucket
         version
+        manifest
         ;
       scope = installerScope p;
     };
@@ -200,6 +240,22 @@ in
   };
 
   options.scoop = {
+    manifests = mkOption {
+      type = types.attrsOf types.path;
+      default = winpkgsInputs.scoopBuckets;
+      defaultText = lib.literalMD "winpkgs' `scoop-main`, `scoop-extras`, `scoop-versions` and `scoop-java` inputs";
+      example = lib.literalExpression "{ mine = inputs.my-scoop-bucket; }";
+      description = ''
+        Bucket sources that say which version of an app is installed: bucket name
+        to a tree with `bucket/<app>.json` in it. The app's manifest is taken
+        from there into the configuration, and Scoop installs from that copy --
+        that version, from that URL, checked against that hash. Updating is
+        updating the flake input, and a rollback returns to the version before.
+        Buckets set here are added to the defaults; `lib.mkForce { }` leaves
+        versions to Scoop.
+      '';
+    };
+
     buckets = mkOption {
       type = types.listOf (types.coercedTo types.str (name: { inherit name; }) bucket);
       default = [ ];
@@ -244,6 +300,10 @@ in
     assertions =
       bucketConflicts
       ++ conflicts
+      ++ map (p: {
+        assertion = false;
+        message = "scoop.packages: the locked bucket ${p.bucket} has no app named ${p.name} (scoop.manifests). Update the scoop-${p.bucket} input, or correct the name";
+      }) notInBucket
       ++ [
         {
           assertion = wrongKind == [ ];
@@ -257,13 +317,13 @@ in
 
     # Buckets come before the packages that install from them.
     winpkgs.resources =
-      map packageResource (lib.filter isGit merged)
+      map packageResource (lib.filter isGit resolved)
       ++ map (b: {
         type = "winpkgs/scoopBucket";
         id = b.name;
         inherit scope;
         properties = { inherit (b) name source; };
       }) buckets
-      ++ map packageResource (lib.filter (p: !isGit p) merged);
+      ++ map packageResource (lib.filter (p: !isGit p) resolved);
   };
 }

@@ -74,9 +74,12 @@ home.packages = [
 scoop.packages = [ { name = "jq"; version = "1.7.1"; } ];   # an exact version
 ```
 
-Known buckets are added as packages need them. Scoop has to be installed
-already, and has no pinned manifests here: a package without a version gets
-Scoop's latest when first installed, and is not updated after that.
+Known buckets are added as packages need them; Scoop itself has to be installed
+already. Versions are locked like everything else: the buckets are flake inputs
+(`scoop-main`, `scoop-extras`, ...), each app's manifest travels in the
+configuration, and Scoop installs from that copy, hash and all. Every machine
+gets the same version, updating the input updates the apps, and a rollback
+brings the old version back.
 
 Options like those are sugar over `windows.registry`, and they are tri-state:
 each defaults to `null`, meaning *leave whatever is there alone*. Turning a

@@ -78,7 +78,75 @@
         "home-manager": "home-manager",
         "nixos-wsl": "nixos-wsl",
         "nixpkgs": "nixpkgs",
+        "scoop-extras": "scoop-extras",
+        "scoop-java": "scoop-java",
+        "scoop-main": "scoop-main",
+        "scoop-versions": "scoop-versions",
         "winget-pkgs": "winget-pkgs"
+      }
+    },
+    "scoop-extras": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798201633,
+        "narHash": "sha256-27o1fCF9yPkGSgqmOesGnlQXBeht+FQAT7yFZX3mcTc=",
+        "owner": "ScoopInstaller",
+        "repo": "Extras",
+        "rev": "365115568cf9099a6e22bb40ec5acbe47611ab82",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ScoopInstaller",
+        "repo": "Extras",
+        "type": "github"
+      }
+    },
+    "scoop-java": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798178909,
+        "narHash": "sha256-bZLm4zByDm+3n5apIM0jcspiiRAxhwnvDHnEHhGvd0s=",
+        "owner": "ScoopInstaller",
+        "repo": "Java",
+        "rev": "fc562af1e304763337d03a89dcc38e4f190c05a4",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ScoopInstaller",
+        "repo": "Java",
+        "type": "github"
+      }
+    },
+    "scoop-main": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798201653,
+        "narHash": "sha256-nJ/1gqlUVCU6GiZaLhaustWu/fcWaHEIk/S4RueAhVE=",
+        "owner": "ScoopInstaller",
+        "repo": "Main",
+        "rev": "01f07785a92ef880b7d706f962e21c2378e20407",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ScoopInstaller",
+        "repo": "Main",
+        "type": "github"
+      }
+    },
+    "scoop-versions": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798198838,
+        "narHash": "sha256-7Ptv794i9YV51oO/fU3bFKX3og+nCnPwUegKBNc4WY8=",
+        "owner": "ScoopInstaller",
+        "repo": "Versions",
+        "rev": "440d217f90ddfe64e0b8a7314fe6b6a1c3d8746d",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ScoopInstaller",
+        "repo": "Versions",
+        "type": "github"
       }
     },
     "winget-pkgs": {

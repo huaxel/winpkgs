@@ -25,8 +25,9 @@ if ($Arguments[0] -eq 'install') {
     $base = if ($Arguments -contains '--global') { $env:WINPKGS_SCOOP_GLOBAL_ROOT } else { $env:WINPKGS_SCOOP_ROOT }
     $cur = Join-Path $base "apps\$app\current"
     New-Item -ItemType Directory -Force -Path $cur | Out-Null
+    $bucket = if ($spec -match '^([^/]+)/') { $Matches[1] } else { 'main' }
     @{ version = $ver } | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $cur 'scoop-manifest.json') -Encoding utf8
-    @{ bucket = 'main'; architecture = '64bit' } | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $cur 'scoop-install.json') -Encoding utf8
+    @{ bucket = $bucket; architecture = '64bit' } | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $cur 'scoop-install.json') -Encoding utf8
 }
 exit 0
 '@
@@ -61,6 +62,55 @@ AfterAll {
     foreach ($v in 'WINPKGS_SCOOP', 'WINPKGS_SCOOP_ROOT', 'WINPKGS_SCOOP_GLOBAL_ROOT',
         'WINPKGS_SCOOP_LOG', 'WINPKGS_SCOOP_CODE_OVERRIDE') {
         Remove-Item "Env:\$v" -ErrorAction SilentlyContinue
+    }
+}
+
+Describe 'winpkgs/scoop with a locked manifest' {
+    BeforeAll {
+        $script:Locked = [IO.Path]::Combine($env:WINPKGS_SCOOP_ROOT, 'buckets', 'winpkgs', 'bucket', 'lockme.json')
+        function Lock([string]$Version, [string]$Scope = 'user') {
+            $p = Props 'lockme' $Scope $Version 'extras'
+            $p['manifest'] = '{"version":"' + $Version + '","url":"https://x"}'
+            return $p
+        }
+        function SetApp([hashtable]$P) {
+            Invoke-WinPkgsResource -Type 'winpkgs/scoop' -Operation Set -Properties $P -Current (Op Get $P) -Context (New-OwnedContext)
+        }
+    }
+    BeforeEach { Set-Content -LiteralPath $script:Log -Value '' }
+
+    It 'installs from the locked manifest in a bucket of its own' {
+        SetApp (Lock '1.0')
+        Calls | Should -Be 'install winpkgs/lockme@1.0'
+        [IO.File]::ReadAllText($Locked) | Should -Be '{"version":"1.0","url":"https://x"}'
+        (Op Get (Lock '1.0')).bucket | Should -Be 'extras'
+        Op Test (Lock '1.0') (Op Get (Lock '1.0')) | Should -BeTrue
+    }
+
+    It 'moves to another locked version, older as well as newer' {
+        Op Test (Lock '2.0') (Op Get (Lock '2.0')) | Should -BeFalse
+        SetApp (Lock '2.0')
+        SetApp (Lock '1.0')
+        Calls | Should -Be @('install winpkgs/lockme@2.0', 'install winpkgs/lockme@1.0')
+        [IO.File]::ReadAllText($Locked) | Should -Match '"1.0"'
+    }
+
+    It 'passes --global for the machine' {
+        SetApp (Lock '1.0' 'machine')
+        Calls | Should -Be 'install winpkgs/lockme@1.0 --global'
+    }
+
+    It 'drops the locked manifest when the app goes back to the real bucket' {
+        SetApp (Lock '4.0')
+        SetApp (Props 'lockme' 'user' '5.0' 'extras')
+        Calls | Should -Be @('install winpkgs/lockme@4.0', 'install extras/lockme@5.0')
+        Join-Path $env:WINPKGS_SCOOP_ROOT 'buckets\winpkgs' | Should -Not -Exist
+    }
+
+    It 'takes the manifest, and an emptied bucket, away with the app' {
+        Invoke-WinPkgsResource -Type 'winpkgs/scoop' -Operation Remove -Properties @{ name = 'lockme'; scope = 'user'; prune = $true } -Context (New-OwnedContext @('lockme'))
+        Calls | Should -Be 'uninstall lockme'
+        Join-Path $env:WINPKGS_SCOOP_ROOT 'buckets\winpkgs' | Should -Not -Exist
     }
 }
 

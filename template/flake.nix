@@ -12,6 +12,9 @@
     # packages without updating winpkgs.
     # winget-pkgs = { url = "github:microsoft/winget-pkgs"; flake = false; };
     # winpkgs.inputs.winget-pkgs.follows = "winget-pkgs";
+    # The same goes for Scoop's buckets: scoop-main, scoop-extras, ...
+    # scoop-main = { url = "github:ScoopInstaller/Main"; flake = false; };
+    # winpkgs.inputs.scoop-main.follows = "scoop-main";
   };
 
   outputs =
