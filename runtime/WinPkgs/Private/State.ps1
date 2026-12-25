@@ -124,6 +124,29 @@ function Read-WinPkgsState {
     return $state
 }
 
+function Write-WinPkgsTextAtomic {
+    <#
+        Replace a file's text all at once: written beside it, flushed to disk,
+        then swapped in. A crash or a full disk mid-write leaves the old file,
+        never half of the new one -- state.json is the ledger prune trusts, and
+        an unreadable one stops every later apply.
+    #>
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+    $temp = "$Path.tmp"
+    if (Test-Path -LiteralPath $temp -PathType Leaf) { Remove-Item -LiteralPath $temp -Force }
+    $bytes = (New-Object System.Text.UTF8Encoding($false)).GetBytes($Text)
+    $stream = New-Object IO.FileStream -ArgumentList $temp, ([IO.FileMode]::CreateNew), ([IO.FileAccess]::Write), ([IO.FileShare]::None)
+    try {
+        $stream.Write($bytes, 0, $bytes.Length)
+        $stream.Flush($true)
+    } finally { $stream.Dispose() }
+    if (Test-Path -LiteralPath $Path -PathType Leaf) {
+        [IO.File]::Replace($temp, $Path, [NullString]::Value)
+    } else {
+        [IO.File]::Move($temp, $Path)
+    }
+}
+
 function Save-WinPkgsState {
     [CmdletBinding()]
     param(
@@ -132,7 +155,7 @@ function Save-WinPkgsState {
     )
     $dir = Get-WinPkgsStateDir -Kind $Kind
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    $State | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $dir 'state.json') -Encoding utf8
+    Write-WinPkgsTextAtomic -Path (Join-Path $dir 'state.json') -Text (($State | ConvertTo-Json -Depth 10) + [Environment]::NewLine)
 }
 
 function Add-WinPkgsOwned {
@@ -423,12 +446,13 @@ function New-WinPkgsRun {
 
 function Save-WinPkgsJournal {
     param([Parameter(Mandatory)][hashtable]$Run)
-    @{
+    $json = @{
         number  = $Run.number
         label   = $Run.label
         started = $Run.started
         entries = @($Run.entries)
-    } | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $Run.journal -Encoding utf8
+    } | ConvertTo-Json -Depth 20
+    Write-WinPkgsTextAtomic -Path $Run.journal -Text ($json + [Environment]::NewLine)
 }
 
 function Get-WinPkgsGeneration {
