@@ -19,7 +19,7 @@ if ($sums -is [byte[]]) { $sums = [Text.Encoding]::ASCII.GetString($sums) }
 $hash = (Select-String -Path "$results\session.log" -Pattern '^HASH (\w{64})').Matches[0].Groups[1].Value
 Check 'the download has the published hash' ([bool]$hash -and $sums -match "(?i)$hash  nix-windows-20261224-x86_64\.zip")
 $log = Get-Content "$results\session.log" -Raw
-Check 'plan listed, switch applied' ($log -match '\d+ to create' -and $log -match 'generation 1')
+Check 'plan listed, switch applied, no errors' ($log -match '\d+ to create' -and $log -match 'generation 1' -and $log -notmatch 'Exception|failed to')
 Check 'JetBrains Mono installed' (@(Get-ChildItem "$env:LOCALAPPDATA\Microsoft\Windows\Fonts" -Filter 'JetBrains*' -ErrorAction SilentlyContinue).Count -gt 0)
 # The next terminal: PATH as it is now registered, and only the command.
 $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
