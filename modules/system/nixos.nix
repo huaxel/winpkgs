@@ -16,7 +16,10 @@ let
   # mark lets the error name it.
   isFont = p: p.isFont or false;
   fontsInSystemPackages = lib.filter isFont cfg.systemPackages;
-  translated = sugar.packagesToWinget (lib.filter (p: !isFont p) cfg.systemPackages);
+  backends = sugar.splitBackends config.winpkgs.backend (
+    lib.filter (p: !isFont p) cfg.systemPackages
+  );
+  translated = sugar.packagesToWinget backends.rest;
   # The mirror image of a home's machinePackages: an installer that only works
   # per user cannot be installed machine-wide.
   userOnly = lib.filter (p: sugar.wingetScope p == "user") translated.mapped;
@@ -50,7 +53,8 @@ in
     description = ''
       Packages installed for every user, with NixOS's name and type. Installed
       through winget with machine scope, via the same annotations as
-      `home.packages` (`pkgs.git.winget.id`, `pkgs.winpkgs.fromWinget`).
+      `home.packages` (`pkgs.git.winget.id`, `pkgs.winpkgs.fromWinget`), or
+      through Scoop with `--global`: see `winpkgs.backend`.
     '';
   };
 
@@ -85,6 +89,7 @@ in
       id = p.winget.id;
       scope = "machine";
     }) translated.mapped;
+    scoop.packages = map sugar.toScoop backends.scoop;
 
     winpkgs.fonts = config.fonts.packages;
 

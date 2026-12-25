@@ -144,10 +144,61 @@ let
     ) byName
   );
 
+  # The buckets the packages come from, where Scoop knows them by name: added
+  # without being declared. `main` is there from the start.
+  knownBuckets = [
+    "extras"
+    "versions"
+    "nirsoft"
+    "sysinternals"
+    "php"
+    "nerd-fonts"
+    "nonportable"
+    "java"
+    "games"
+  ];
+  impliedBuckets = lib.filter (b: lib.elem b knownBuckets) (distinct (p: p.bucket) cfg.packages);
+
+  # Scoop clones a bucket with git, so where Scoop is to install git, that
+  # comes before the buckets and everything else after them.
+  isGit = p: p.name == "git" && (p.bucket == null || p.bucket == "main");
+  packageResource = p: {
+    type = "winpkgs/scoop";
+    id = p.name;
+    inherit scope;
+    properties = {
+      inherit (p)
+        name
+        bucket
+        version
+        ;
+      scope = installerScope p;
+    };
+  };
+
   installerScope = p: if p.scope != null then p.scope else scope;
   wrongKind = lib.filter (p: p.scope != null && p.scope != scope) merged;
 in
 {
+  options.winpkgs.backend = mkOption {
+    type = types.enum [
+      "winget"
+      "scoop"
+    ];
+    default = "winget";
+    description = ''
+      Which package manager installs `home.packages` (home configuration) or
+      `environment.systemPackages` (system configuration), and so what the
+      `programs.*` modules add there, when both have the package. One that only
+      one of them has is installed through that one. With `scoop`, packages go
+      in the user's own Scoop directory without elevation, including those whose
+      winget installer is machine-wide; Scoop itself must be installed already.
+      Changing this moves what winpkgs installed from one to the other.
+      `pkgs.winpkgs.viaScoop` and `viaWinget` choose for one package;
+      `winget.packages` and `scoop.packages` are unaffected.
+    '';
+  };
+
   options.scoop = {
     buckets = mkOption {
       type = types.listOf (types.coercedTo types.str (name: { inherit name; }) bucket);
@@ -182,7 +233,9 @@ in
       description = ''
         Packages to install with Scoop. A bare string is the app name. Listing a
         name more than once (e.g. from several modules) is fine; the entries are
-        merged and must not disagree on `bucket`, `version` or `scope`.
+        merged and must not disagree on `bucket`, `version` or `scope`. A bucket
+        Scoop knows by name (`extras`, `versions`, `java`, ...) is added without
+        being listed in `scoop.buckets`.
       '';
     };
   };
@@ -200,26 +253,17 @@ in
         }
       ];
 
+    scoop.buckets = map (name: { inherit name; }) impliedBuckets;
+
     # Buckets come before the packages that install from them.
     winpkgs.resources =
-      map (b: {
+      map packageResource (lib.filter isGit merged)
+      ++ map (b: {
         type = "winpkgs/scoopBucket";
         id = b.name;
         inherit scope;
         properties = { inherit (b) name source; };
       }) buckets
-      ++ map (p: {
-        type = "winpkgs/scoop";
-        id = p.name;
-        inherit scope;
-        properties = {
-          inherit (p)
-            name
-            bucket
-            version
-            ;
-          scope = installerScope p;
-        };
-      }) merged;
+      ++ map packageResource (lib.filter (p: !isGit p) merged);
   };
 }

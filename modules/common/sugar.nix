@@ -102,6 +102,20 @@ rec {
       _: s: lib.all (k: scopeOfKey k == scopeOfKind kind) (s.keys or [ s.key ])
     ) settings;
 
+  # Which packages Scoop installs: those it has, when it is the backend or when
+  # winget does not have them. The rest go on to packagesToWinget.
+  splitBackends =
+    backend: packages:
+    let
+      inScoop = p: (p.scoop or null) != null && (backend == "scoop" || (p.winget or null) == null);
+      split = lib.partition inScoop packages;
+    in
+    {
+      scoop = split.right;
+      rest = split.wrong;
+    };
+  toScoop = p: { inherit (p.scoop) name bucket; };
+
   # nixpkgs packages -> winget, through the overlay's annotations. Shared by
   # home.packages and environment.systemPackages.
   packagesToWinget = packages: {
@@ -126,7 +140,8 @@ rec {
         message = ''
           ${optionName}: no winget mapping for: ${names translated.unmapped}
           Add the nixpkgs attribute to winpkgs' overlay table (overlays/winget.nix), use
-          `pkgs.winpkgs.fromWinget "Publisher.Id"`, or list the id in winget.packages.'';
+          `pkgs.winpkgs.fromWinget "Publisher.Id"` or `pkgs.winpkgs.fromScoop "bucket/app"`,
+          or list the id in winget.packages.'';
       }
       {
         assertion = translated.unavailable == [ ];

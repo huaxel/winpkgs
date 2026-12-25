@@ -153,7 +153,10 @@ let
   portables = lib.filter isPortable external;
   portableDir = p: "%LOCALAPPDATA%/Programs/${p.pname}";
 
-  translated = sugar.packagesToWinget (lib.filter (p: !isFont p && !isPortable p) external);
+  backends = sugar.splitBackends config.winpkgs.backend (
+    lib.filter (p: !isFont p && !isPortable p) external
+  );
+  translated = sugar.packagesToWinget backends.rest;
 
   # A package whose winget installer is machine-wide (the overlay says so:
   # `winget.scope == "machine"`) cannot be installed by a home configuration,
@@ -236,6 +239,7 @@ in
       map toWindows cfg.sessionPath
       ++ map (p: lib.replaceStrings [ "/" ] [ "\\" ] (portableDir p)) portables;
     winget.packages = map (p: { id = p.winget.id; }) ownPackages;
+    scoop.packages = map sugar.toScoop backends.scoop;
     winpkgs.fonts = fonts;
 
     assertions = [
