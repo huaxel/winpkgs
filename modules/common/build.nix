@@ -125,7 +125,7 @@ let
     if (config.wsl.enable or false) then config.system.build.wsl.config.system.build.toplevel else null;
 
   # What a source is without building it. A `writeText` derivation says its
-  # text; a path is there once evaluated; anything else has to be built.
+  # text; a JSON, YAML or TOML file is written from its value (generated.nix); a path is there once evaluated; anything else has to be built.
   # `text` alone does not tell: any derivation may have an attribute of that
   # name, so the builder must be writeText's own.
   plainText = (bp.writeText "x" "").buildCommand;
@@ -136,8 +136,10 @@ let
     && (src.buildCommand or null) == plainText
     && (src.destination or "") == ""
     && (src.checkPhase or "") == "";
+  textOf = src: if isText src then src.text else generated.textOf src;
+  generated = import ./generated.nix { inherit lib pkgs; };
   isBuilt = src: lib.any (c: c ? outputs) (lib.attrValues (builtins.getContext "${src}"));
-  needsBuild = e: !(isText e.src) && isBuilt e.src;
+  needsBuild = e: textOf e.src == null && isBuilt e.src;
   inherit (config.system.build) fileEntries fontEntries;
 in
 {
@@ -157,7 +159,12 @@ in
         name = e.closureName;
         inherit (e) target;
       }
-      // (if isText e.src then { inherit (e.src) text; } else { source = "${e.src}"; })
+      // (
+        let
+          text = textOf e.src;
+        in
+        if text != null then { inherit text; } else { source = "${e.src}"; }
+      )
     ) (lib.filter (e: !needsBuild e) fileEntries);
     forbidden = forbiddenInFiles;
     needsBuild =

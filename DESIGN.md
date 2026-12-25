@@ -60,7 +60,7 @@ Evaluating a configuration needs no build; making its closure does, and that
 build is a POSIX shell copying files. `system.build.manifest` is the closure as
 data -- the document, each file's text or source path, the strings no file may
 contain -- and `runtime/assemble.ps1` puts it together with PowerShell alone.
-The `manifest` check holds the two to the same bytes.
+The `manifest` check holds the two to the same bytes, generated settings aside.
 
 This is how a configuration can be evaluated on Windows itself. A native
 `nix.exe` (Nix master of December 2026, cross-built with MinGW) evaluates both
@@ -78,9 +78,14 @@ For a manifest evaluated in WSL, `-SourceRoot \\wsl.localhost\<distro>` reads
 the sources from the distro instead.
 
 `winpkgs.cli.nix`, or `-Nix`, has the `winpkgs` command do this for `plan`,
-`apply`, `switch` and `build`. It remains an experiment. Fonts,
-files a derivation generates (home-manager's `programs.gh`, most `settings`
-options) and the WSL distro still need a build; the manifest lists them under
+`apply`, `switch` and `build`. It remains an experiment.
+
+Most `settings` options are a derivation that has nixpkgs' `pkgs.formats` turn
+a value into JSON, YAML or TOML. The value is in the derivation, so the manifest
+carries text written from it (`modules/common/generated.nix`): laid out
+differently from the built file, and read back the same, which the `generated`
+check verifies against the real generators. Fonts, the WSL distro and files any
+other command makes still need a build; the manifest lists them under
 `needsBuild` and assembly refuses, since a closure missing files would have
 prune delete them.
 
