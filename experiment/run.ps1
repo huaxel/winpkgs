@@ -1,4 +1,4 @@
-# Real Scoop, then real winget, through the winpkgs command with a native Nix.
+# Generated settings files, written without a build, read by the programs they are for.
 $ErrorActionPreference = 'Continue'; $PSNativeCommandUseErrorActionPreference = $false
 New-Item -ItemType Directory -Force results | Out-Null
 $results = (Resolve-Path results).Path; $summary = "$results\summary.txt"
@@ -49,60 +49,30 @@ if (-not (Test-Path results\install-scoop.ps1)) { throw 'could not download the 
 function Has([string]$app) { Test-Path "$scoop\apps\$app\current" }
 function Runs([string]$exe) { $null = & "$scoop\shims\$exe.exe" --version 2>&1; $LASTEXITCODE -eq 0 }
 
-$pk = 'programs.git.enable = true; home.packages = [ pkgs.ripgrep pkgs.neovim pkgs.lazygit pkgs.yq-go (pkgs.winpkgs.viaWinget pkgs.fd) (pkgs.winpkgs.fromScoop "extras/posh-git") ];'
-$lockBody = 'winpkgs.backend = "scoop"; ' + $pk + ' scoop.packages = [ "jq" ];'
-Write-Flake $lockBody
+
 & powershell -NoProfile -ExecutionPolicy Bypass -File runtime\bootstrap.ps1 *> "$results\0-bootstrap.log"
-Check 'backend scoop: home switch' ((Run '1-switch' @('home', 'switch')) -eq 0)
-$jqLocked = Ver jq
-Check 'jq is in Scoop and locked from the bucket input' ([bool]$jqLocked -and (Test-Path "$scoop\buckets\winpkgs\bucket\jq.json") -and ((Get-Content "$scoop\buckets\winpkgs\bucket\jq.json" -Raw | ConvertFrom-Json).version -eq $jqLocked))
-Check 'the locked manifest carries its hash' ([bool](Select-String -Path "$scoop\buckets\winpkgs\bucket\jq.json" -Pattern '"hash"' -Quiet))
-Check 'git, ripgrep, neovim, lazygit, yq, posh-git are in Scoop' (@('git','ripgrep','neovim','lazygit','yq','posh-git' | Where-Object { -not (Has $_) }).Count -eq 0)
-Check 'they run' ((Runs git) -and (Runs rg) -and (Runs nvim) -and (Runs lazygit) -and (Runs yq))
-Check 'extras was added without being declared' (Test-Path "$scoop\buckets\extras")
-Check 'fd went to winget, not Scoop' (-not (Has fd) -and [bool](Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" -Recurse -Filter fd.exe -ErrorAction SilentlyContinue))
-Check 'git config was written' (Test-Path "$env:APPDATA\git\config")
+$body = @'
+        winpkgs.backend = "scoop";
+        programs.git.enable = true;
+        programs.gh = { enable = true; settings = { git_protocol = "ssh"; aliases.co = "pr checkout"; }; };
+        programs.jujutsu = { enable = true; settings = { user = { name = "Tëst \"Q\" User"; email = "t@example.com"; }; ui.paginate = "never"; }; };
+        programs.starship = { enable = true; settings = { add_newline = false; character.success_symbol = "[OK>](bold green)"; }; };
+        programs.fastfetch = { enable = true; settings = { logo = null; modules = [ { type = "custom"; format = "from-winpkgs"; } ]; }; };
+        home.packages = [ pkgs.ripgrep ];
+'@
+Write-Flake $body
+Check 'home switch with generated settings, no WSL, no build' ((Run '1-switch' @('home', 'switch')) -eq 0)
+foreach ($v in 'XDG_CONFIG_HOME', 'STARSHIP_CONFIG', 'GH_CONFIG_DIR') { $x = [Environment]::GetEnvironmentVariable($v, 'User'); if ($x) { Set-Item "env:$v" $x }; Say "$v=$x" }
+$env:Path = "$scoop\shims;$env:Path"; [Console]::OutputEncoding = [Text.Encoding]::UTF8
+function Ask([string]$name, [scriptblock]$what, [string]$expect) {
+    $out = (& $what 2>&1 | Out-String); Set-Content "$results\ask-$name.log" $out
+    Check "$name reads its settings" ($out.Contains($expect))
+}
+Ask 'gh (YAML)' { gh config get git_protocol } 'ssh'
+Ask 'gh alias (YAML)' { gh alias list } 'pr checkout'
+Ask 'jj (TOML)' { jj config get user.name } 'Tëst "Q" User'
+Ask 'starship (TOML)' { starship prompt --status 0 } 'OK>'
+Ask 'fastfetch (JSON)' { fastfetch } 'from-winpkgs'
 $null = Run '2-plan' @('home', 'plan'); Check 'plan afterwards has nothing to do' (Quiet '2-plan')
-
-Write-Flake 'winpkgs.backend = "winget"; home.packages = [ pkgs.ripgrep ];'
-Check 'switch the backend to winget' ((Run '3-switch' @('home', 'switch')) -eq 0)
-Check 'ripgrep moved: gone from Scoop, there from winget' (-not (Has ripgrep) -and [bool](Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" -Recurse -Filter rg.exe -ErrorAction SilentlyContinue))
-Check 'the rest was uninstalled' (@('git','neovim','lazygit','yq','posh-git' | Where-Object { Has $_ }).Count -eq 0)
-
-Check 'SYSTEM switch, --global' ((Run '4-system' @('system', 'switch')) -eq 0)
-Check 'SYSTEM just is in the machine root' (Test-Path "$env:ProgramData\scoop\apps\just\current\just.exe")
-$null = Run '5-plan' @('system', 'plan'); Check 'SYSTEM plan afterwards has nothing to do' (Quiet '5-plan')
-
-Write-Flake ('winpkgs.backend = "scoop"; ' + $pk + ' scoop.packages = [ { name = "jq"; version = "1.7.1"; } ];')
-Check 'pin jq to 1.7.1' ((Run '6-pin' @('home', 'switch')) -eq 0)
-Check 'jq is pinned at 1.7.1, not the locked version' ((Ver jq) -eq '1.7.1' -and (Ver jq) -ne $jqLocked)
-Check 'locked manifest gone while pinned' (-not (Test-Path "$scoop\buckets\winpkgs\bucket\jq.json"))
-Write-Flake $lockBody
-Check 'back to the locked configuration' ((Run '7-relock' @('home', 'switch')) -eq 0)
-Check 'jq is back at the locked version' ((Ver jq) -eq $jqLocked)
-Check 'locked manifest restored' (Test-Path "$scoop\buckets\winpkgs\bucket\jq.json")
-$null = Run '8-plan' @('home', 'plan'); Check 'plan after relock has nothing to do' (Quiet '8-plan')
-
-Write-Flake ('winpkgs.backend = "scoop"; ' + $pk + ' scoop.packages = [ { name = "jq"; version = "1.7.1"; } ];')
-Check 'pin jq while the locked one is installed' ((Run '9-pin-locked' @('home', 'switch')) -eq 0)
-Check 'jq went from locked to 1.7.1' ((Ver jq) -eq '1.7.1')
-
-$script:cliEnabled = 'true'
-$script:inputs = 'inputs.winpkgs.inputs.scoop-main.url = "github:ScoopInstaller/Main/9f6528bc8e2b4a1e3b50a24d3284463a6fd85b3b";'
-Write-Flake $lockBody
-Check 'an October lock of scoop-main' ((Run '10-old-lock' @('home', 'switch')) -eq 0)
-Check "ripgrep is October's 15.2.0 ($(Ver ripgrep))" ((Ver ripgrep) -eq '15.2.0')
-$env:Path = "$scoop\shims;$env:Path"
-& pwsh -NoProfile -File "$scoop\apps\scoop\current\bin\scoop.ps1" update *> "$results\11-update.log"
-& pwsh -NoProfile -File "$scoop\apps\scoop\current\bin\scoop.ps1" update --all *>> "$results\11-update.log"
-$real = (Get-Content "$scoop\buckets\main\bucket\ripgrep.json" -Raw | ConvertFrom-Json).version
-Check "scoop update --all leaves ripgrep at the lock ($(Ver ripgrep); the real bucket has $real)" ((Ver ripgrep) -eq '15.2.0' -and $real -ne '15.2.0')
-$null = Run '12-plan' @('home', 'plan'); Check 'scoop update refreshed the buckets' ([bool](Select-String -Path "$results\11-update.log" -Pattern 'Scoop was updated successfully'))
-Check 'plan after scoop update has nothing to do' (Quiet '12-plan')
-$script:inputs = 'inputs.winpkgs.inputs.scoop-main.url = "github:ScoopInstaller/Main/01f07785a92ef880b7d706f962e21c2378e20407";'
-Write-Flake $lockBody
-Check 'move the lock forward' ((Run '13-new-lock' @('home', 'switch')) -eq 0)
-Check "ripgrep followed the lock ($(Ver ripgrep))" ((Ver ripgrep) -eq '16.0.0' -and (Runs rg))
-Check 'home rollback' ((Run '14-rollback' @('home', 'rollback')) -eq 0)
-Check "rollback brought 15.2.0 back ($(Ver ripgrep))" ((Ver ripgrep) -eq '15.2.0' -and (Runs rg))
+Copy-Item "$env:APPDATA\gh\config.yml", "$env:APPDATA\jj\config.toml", "$env:APPDATA\starship.toml", "$env:APPDATA\fastfetch\config.jsonc" $results -ErrorAction SilentlyContinue
 exit 0
