@@ -54,42 +54,29 @@ function Runs([string]$exe) { $null = & "$scoop\shims\$exe.exe" --version 2>&1; 
 $body = @'
         winpkgs.backend = "scoop";
         programs.git.enable = true;
-        programs.helix = { enable = true; settings.theme = "gruvbox"; extraConfig = "[editor]\nmouse = false\n"; };
-        programs.bat = { enable = true; config.theme = "Nord"; };
-        programs.k9s = { enable = true; settings.k9s.refreshRate = 7; };
-        programs.tealdeer = { enable = true; settings.display.compact = true; };
-        programs.vscode = { enable = true; profiles.default.userSettings = { "editor.fontSize" = 17; "telemetry.telemetryLevel" = "off"; }; };
+        programs.btop = { enable = true; settings = { vim_keys = true; update_ms = 1234; }; };
+        home.packages = [ pkgs.nerd-fonts.jetbrains-mono pkgs.inter pkgs.roboto pkgs.lato ];
 '@
 Write-Flake $body
-Check 'home switch with generated settings, no WSL, no build' ((Run '1-switch' @('home', 'switch')) -eq 0)
-foreach ($v in 'XDG_CONFIG_HOME', 'BAT_CONFIG_DIR', 'K9S_CONFIG_DIR', 'TEALDEER_CONFIG_DIR') { $x = [Environment]::GetEnvironmentVariable($v, 'User'); if ($x) { Set-Item "env:$v" $x }; Say "$v=$x" }
-$env:Path = [Environment]::GetEnvironmentVariable("Path", "User") + ";$env:Path"; [Console]::OutputEncoding = [Text.Encoding]::UTF8
-$global:LASTEXITCODE = 0
-function Ask([string]$name, [scriptblock]$what, [string]$expect) {
-    # Errors apart: PowerShell's quote the line they come from, and $expect with it.
-    $ok = $true; $out = ''
-    try { $out = (& $what 2>"$results\ask-$($name -replace ':').err" | Out-String); $ok = $? -and $LASTEXITCODE -eq 0 } catch { $ok = $false; $out = "threw: $($_.Exception.Message)"; $expect = "`0" }
-    Set-Content "$results\ask-$($name -replace ':').log" $out
-    Check "$name reads its settings" ($ok -and $out.Contains($expect))
-}
-Ask 'CONTROL (must fail)' { nosuchprogram 'OK>' } 'OK>'
-$roam = $env:APPDATA
-Ask 'bat: directory' { bat --config-dir } "$roam\bat"
-Ask 'bat: theme from its config' { bat --diagnostic } 'Nord'
-Ask 'k9s: file' { k9s info } "k9s\config.yaml"
-Say "k9s info: $((Get-Content "$results\ask-k9s file.log" -ErrorAction SilentlyContinue) -join ' | ')"
-Ask 'tealdeer: file' { tldr --show-paths } "$roam\tealdeer"
-Ask 'helix: file' { hx --health } "$roam\helix\config.toml"
-foreach ($v in 'BAT_CONFIG_DIR', 'K9S_CONFIG_DIR', 'TEALDEER_CONFIG_DIR') { $x = [Environment]::GetEnvironmentVariable($v, 'User'); Check "$v is ours after Scoop installed ($x)" ($x -like "$roam*") }
-$code = Get-ChildItem "$env:LOCALAPPDATA\Programs\Microsoft VS Code", "$env:ProgramFiles\Microsoft VS Code" -Filter Code.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-Check "VS Code came from winget, and is not portable ($($code.FullName))" ([bool]$code -and -not (Test-Path (Join-Path $code.DirectoryName 'data')))
-if ($code) {
-    $p = Start-Process $code.FullName -PassThru; Start-Sleep 40
-    Get-ChildItem "$roam\Code" -ErrorAction SilentlyContinue | ForEach-Object Name | Set-Content "$results\code-dir.txt"
-    Check 'VS Code, started, uses the directory the settings are in' ((Test-Path "$roam\Code\logs") -and (Test-Path "$roam\Code\User\settings.json"))
-    Get-Process Code -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3
-}
-Check 'VS Code settings are intact' ((Get-Content "$roam\Code\User\settings.json" -Raw | ConvertFrom-Json).'editor.fontSize' -eq 17)
+function Families { Add-Type -AssemblyName System.Drawing; (New-Object System.Drawing.Text.InstalledFontCollection).Families.Name }
+$before = & powershell -NoProfile -Command "Add-Type -AssemblyName System.Drawing; (New-Object System.Drawing.Text.InstalledFontCollection).Families.Name"
+Check 'none of the fonts are there before' (@($before | Where-Object { $_ -match 'JetBrainsMono|^Inter|^Lato' }).Count -eq 0)
+Check 'home switch with fonts, no WSL, no build' ((Run '1-switch' @('home', 'switch')) -eq 0)
+$after = & powershell -NoProfile -Command "Add-Type -AssemblyName System.Drawing; (New-Object System.Drawing.Text.InstalledFontCollection).Families.Name"
+$after | Set-Content "$results\families.txt"
+foreach ($f in 'JetBrainsMono Nerd Font', 'Inter Variable', 'Lato') { Check "Windows lists the font $f" ($after -contains $f) }
+$files = @(Get-ChildItem "$env:LOCALAPPDATA\Microsoft\Windows\Fonts" -ErrorAction SilentlyContinue)
+Say "font files: $($files.Count)"
+Check 'every file the packages have: 96 + 3 + 20 + 18' ($files.Count -eq 137)
+$link = "$scoop\apps\btop\current\btop.conf"
+Check 'btop has our settings beside its program' ((Get-Content $link -Raw -ErrorAction SilentlyContinue) -match 'update_ms = 1234')
 $null = Run '2-plan' @('home', 'plan'); Check 'plan afterwards has nothing to do' (Quiet '2-plan')
-Copy-Item "$env:APPDATA\gh\config.yml", "$env:APPDATA\jj\config.toml", "$env:APPDATA\starship.toml", "$env:APPDATA\fastfetch\config.jsonc" $results -ErrorAction SilentlyContinue
+Write-Flake ($body -replace '1234', '4321' -replace ' pkgs.lato', '')
+Check 'change btop, drop a font' ((Run '3-switch' @('home', 'switch')) -eq 0)
+Check 'btop sees the change through the link' ((Get-Content $link -Raw -ErrorAction SilentlyContinue) -match 'update_ms = 4321')
+Check 'Lato is gone, the rest is not' (@(Get-ChildItem "$env:LOCALAPPDATA\Microsoft\Windows\Fonts").Count -eq 119)
+
+# The repository's own example, refused until now for its font and gh's settings.
+[IO.File]::WriteAllText("$cfg\flake.nix", "{ inputs.winpkgs.url = `"github:huaxel/winpkgs/$env:WINPKGS_REV`"; outputs = { winpkgs, ... }: { windowsHomeConfigurations.`"$env:USERNAME@ci`" = winpkgs.lib.homeConfiguration { modules = [ `"`${winpkgs}/example/home.nix`" ]; }; }; }")
+$null = Run '4-example' @('home', 'plan'); Check 'the example home configuration plans' ([bool](Select-String -Path "$results\4-example.log" -Pattern 'to create') -and [bool](Select-String -Path "$results\4-example.log" -Pattern '^exit=0'))
 exit 0
