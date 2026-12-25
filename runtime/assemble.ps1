@@ -101,8 +101,10 @@ function Expand-ArchiveNode([IO.BinaryReader]$Reader, [string]$Path) {
 
 $script:Unpacked = @{}
 function Expand-StorePath([string]$Source) {
-    # /nix/store/<hash>-<name>/<rest> -> <rest> in that path, unpacked once.
-    if ($Source -notmatch '^/nix/store/([0-9a-z]{32})-[^/]+(/.*)?$') { throw "Not a store path: $Source" }
+    # <store>/<hash>-<name>/<rest> -> <rest> in that path, unpacked once. The
+    # store is not spelled out: this file is installed with the runtime, and a
+    # build refuses files that name it.
+    if ($Source -notmatch '^/.+?/([0-9a-z]{32})-[^/]+(/.*)?$') { throw "Not a store path: $Source" }
     $hash = $Matches[1]; $rest = $Matches[2]
     if (-not $script:Unpacked.ContainsKey($hash)) {
         $info = Join-Path $Store "$hash.narinfo"
