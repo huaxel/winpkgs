@@ -78,8 +78,8 @@ Known buckets are added as packages need them; Scoop itself has to be installed
 already. Versions are locked like everything else: the buckets are flake inputs
 (`scoop-main`, `scoop-extras`, ...), each app's manifest travels in the
 configuration, and Scoop installs from that copy, hash and all. Every machine
-gets the same version, updating the input updates the apps, and a rollback
-brings the old version back.
+gets the same version, `nix flake update winpkgs/scoop-main` updates the apps
+(`scoop update` leaves them alone), and a rollback brings the old version back.
 
 Options like those are sugar over `windows.registry`, and they are tri-state:
 each defaults to `null`, meaning *leave whatever is there alone*. Turning a
