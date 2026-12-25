@@ -152,11 +152,7 @@ let
   lock =
     p:
     let
-      search =
-        if p.bucket != null then
-          [ p.bucket ]
-        else
-          [ "main" ] ++ knownBuckets ++ map (b: b.name) cfg.buckets ++ lib.attrNames cfg.manifests;
+      search = if p.bucket != null then [ p.bucket ] else [ "main" ] ++ map (b: b.name) cfg.buckets;
       file = b: "${cfg.manifests.${b}}/bucket/${p.name}.json";
       found = lib.findFirst (b: cfg.manifests ? ${b} && builtins.pathExists (file b)) null search;
       text = builtins.readFile (file found);
@@ -165,7 +161,13 @@ let
     if found == null || version == "nightly" then
       p // { manifest = null; } // lib.optionalAttrs (found != null) { bucket = found; }
     else if p.version != null && p.version != version then
-      p // { manifest = null; }
+      # Naming the bucket keeps Scoop from looking in the one an installed app
+      # came from, which is winpkgs' own if it was locked before.
+      p
+      // {
+        manifest = null;
+        bucket = found;
+      }
     else
       p
       // {

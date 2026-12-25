@@ -83,7 +83,8 @@ Describe 'winpkgs/scoop with a locked manifest' {
         SetApp (Lock '1.0')
         Calls | Should -Be 'install winpkgs/lockme@1.0'
         [IO.File]::ReadAllText($Locked) | Should -Be '{"version":"1.0","url":"https://x"}'
-        (Op Get (Lock '1.0')).bucket | Should -Be 'extras'
+        # `scoop update` compares with the bucket recorded: the locked one.
+        (Op Get (Lock '1.0')).bucket | Should -Be 'winpkgs'
         Op Test (Lock '1.0') (Op Get (Lock '1.0')) | Should -BeTrue
     }
 
@@ -105,6 +106,13 @@ Describe 'winpkgs/scoop with a locked manifest' {
         SetApp (Props 'lockme' 'user' '5.0' 'extras')
         Calls | Should -Be @('install winpkgs/lockme@4.0', 'install extras/lockme@5.0')
         Join-Path $env:WINPKGS_SCOOP_ROOT 'buckets\winpkgs' | Should -Not -Exist
+    }
+
+    It 'keeps the locked manifest when changing to an unlocked version fails' {
+        SetApp (Lock '6.0')
+        $env:WINPKGS_SCOOP_CODE_OVERRIDE = '1'
+        try { { SetApp (Props 'lockme' 'user' '7.0' 'extras') } | Should -Throw } finally { $env:WINPKGS_SCOOP_CODE_OVERRIDE = $null }
+        $Locked | Should -Exist
     }
 
     It 'takes the manifest, and an emptied bucket, away with the app' {
