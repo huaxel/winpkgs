@@ -64,7 +64,8 @@ function Get-WinPkgsDesiredBytes {
 }
 
 function Get-WinPkgsBytesHash {
-    param([Parameter(Mandatory)][byte[]]$Bytes)
+    # An empty file is a file: Mandatory alone refuses an empty array.
+    param([Parameter(Mandatory)][AllowEmptyCollection()][byte[]]$Bytes)
     $sha = [System.Security.Cryptography.SHA256]::Create()
     try { return ([BitConverter]::ToString($sha.ComputeHash($Bytes))).Replace('-', '') }
     finally { $sha.Dispose() }
