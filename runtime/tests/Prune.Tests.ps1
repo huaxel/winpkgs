@@ -126,3 +126,76 @@ Describe 'generation policy' {
         (Numbers).Count | Should -BeLessOrEqual 5
     }
 }
+
+Describe 'prune never deletes what the same apply declares' {
+    # Declared files are written before owned ones are pruned, so a pruned
+    # path that holds or lies inside a declared one must be kept and forgotten.
+    BeforeAll {
+        $env:WINPKGS_STATE_DIR = Join-Path $TestDrive 'nested-state'
+        $env:WINPKGS_NESTED_HOME = Join-Path $TestDrive 'nested-home'
+        $NRoot = Join-Path $TestDrive 'nested-closure'
+        New-Item -ItemType Directory -Force -Path (Join-Path $NRoot 'files\nvim'), $env:WINPKGS_NESTED_HOME | Out-Null
+        Set-Content -LiteralPath (Join-Path $NRoot 'files\nvim\init.lua') -Value 'tree' -NoNewline
+        Set-Content -LiteralPath (Join-Path $NRoot 'files\init.lua') -Value 'single' -NoNewline
+
+        function New-NestedDoc([hashtable[]]$Files) {
+            $resources = foreach ($f in $Files) {
+                @{ type = 'winpkgs/file'; id = $f.target; scope = 'user'; properties = @{ target = $f.target; source = $f.source } }
+            }
+            $path = Join-Path $NRoot 'config.json'
+            @{ version = 2; kind = 'home'; name = 'nested'; settings = @{ prune = @{ files = $true } }; resources = @($resources) } |
+                ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $path -Encoding utf8
+            return Read-WinPkgsDocument -Path $path
+        }
+        # One run of the changes a plan finds, without keeping a generation.
+        function Converge($Document) {
+            $changes = @(Get-WinPkgsPlan -Document $Document | Where-Object Action -ne 'noop')
+            if ($changes.Count -eq 0) { return @() }
+            $run = @{ number = 1; label = 'apply'; started = ''; journal = (Join-Path $TestDrive 'nested-journal.json')
+                backups = (Join-Path $TestDrive ('nested-backup-' + [guid]::NewGuid().ToString('N'))); entries = [System.Collections.Generic.List[object]]::new() }
+            & (Get-Module WinPkgs) { param($d, $c, $r) Invoke-WinPkgsChanges -Kind home -Changes $c -Document $d -Run $r } $Document $changes $run | Out-Null
+            return $changes
+        }
+        function Owned { @((Read-WinPkgsState -Kind home)['owned']['files']) }
+        $InitLua = Join-Path $env:WINPKGS_NESTED_HOME 'nvim\init.lua'
+    }
+    BeforeEach {
+        Remove-Item -LiteralPath $env:WINPKGS_STATE_DIR, (Join-Path $env:WINPKGS_NESTED_HOME 'nvim') -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    AfterAll {
+        Remove-Item Env:\WINPKGS_STATE_DIR, Env:\WINPKGS_NESTED_HOME -ErrorAction SilentlyContinue
+    }
+
+    It 'keeps a file now declared inside a directory it used to own' {
+        Converge (New-NestedDoc @(@{ target = '%WINPKGS_NESTED_HOME%/nvim'; source = 'files/nvim' })) | Out-Null
+        Owned | Should -Be @('%WINPKGS_NESTED_HOME%/nvim')
+
+        $doc = New-NestedDoc @(@{ target = '%WINPKGS_NESTED_HOME%/nvim/init.lua'; source = 'files/init.lua' })
+        $remove = @(Converge $doc | Where-Object Action -eq 'remove')
+        $remove.Count | Should -Be 1
+        $remove[0].Detail | Should -Match 'overlaps a declared file'
+        Get-Content -LiteralPath $InitLua -Raw | Should -Be 'single'
+        Owned | Should -Not -Contain '%WINPKGS_NESTED_HOME%/nvim'
+        @(Get-WinPkgsPlan -Document $doc | Where-Object Action -ne 'noop').Count | Should -Be 0
+    }
+
+    It 'keeps a directory now declared around a file it used to own' {
+        Converge (New-NestedDoc @(@{ target = '%WINPKGS_NESTED_HOME%/nvim/init.lua'; source = 'files/init.lua' })) | Out-Null
+        $doc = New-NestedDoc @(@{ target = '%WINPKGS_NESTED_HOME%/nvim'; source = 'files/nvim' })
+        Converge $doc | Out-Null
+        Get-Content -LiteralPath $InitLua -Raw | Should -Be 'tree'
+        @(Get-WinPkgsPlan -Document $doc | Where-Object Action -ne 'noop').Count | Should -Be 0
+    }
+
+    It 'treats a target spelled with other separators as the same file' {
+        Converge (New-NestedDoc @(@{ target = '%WINPKGS_NESTED_HOME%/nvim'; source = 'files/nvim' })) | Out-Null
+        $doc = New-NestedDoc @(@{ target = '%WINPKGS_NESTED_HOME%\nvim\'; source = 'files/nvim' })
+        @(Get-WinPkgsPlan -Document $doc | Where-Object Action -eq 'remove').Count | Should -Be 0
+    }
+
+    It 'still deletes an owned file that nothing declared overlaps' {
+        Converge (New-NestedDoc @(@{ target = '%WINPKGS_NESTED_HOME%/nvim'; source = 'files/nvim' })) | Out-Null
+        Converge (New-NestedDoc @(@{ target = '%WINPKGS_NESTED_HOME%/nvim-other.lua'; source = 'files/init.lua' })) | Out-Null
+        Test-Path -LiteralPath (Join-Path $env:WINPKGS_NESTED_HOME 'nvim') | Should -BeFalse
+    }
+}

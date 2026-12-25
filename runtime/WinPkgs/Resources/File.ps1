@@ -24,6 +24,14 @@
     (Private/Trash.ps1).
 #>
 
+function ConvertTo-WinPkgsFileKey {
+    # Comparison form of a file target: expanded, one kind of separator, no
+    # trailing one, case folded -- %APPDATA%/nvim and %APPDATA%\nvim\ are
+    # the same file.
+    param([Parameter(Mandatory)][string]$Target)
+    return (Resolve-WinPkgsFileTarget -Target $Target).Replace('/', '\').TrimEnd('\').ToLowerInvariant()
+}
+
 function Resolve-WinPkgsFileTarget {
     param([Parameter(Mandatory)][string]$Target)
     $expanded = [Environment]::ExpandEnvironmentVariables($Target)
@@ -344,7 +352,7 @@ function Set-WinPkgsFile {
 
 function Backup-WinPkgsFile {
     param([hashtable]$Properties, [hashtable]$Current, [hashtable]$Context, [string]$BackupDir)
-    if (-not $Current['exists']) { return @{} }
+    if (-not $Current['exists'] -or $Properties['forget']) { return @{} }
     New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null
     $dest = Join-Path $BackupDir 'content'
     Copy-Item -LiteralPath $Current['target'] -Destination $dest -Recurse -Force
@@ -352,9 +360,13 @@ function Backup-WinPkgsFile {
 }
 
 function Remove-WinPkgsFile {
+    # properties.forget: stop owning the file and leave it where it is (see
+    # the prune in Get-WinPkgsPlan).
     param([hashtable]$Properties, [hashtable]$Context)
-    $target = Resolve-WinPkgsFileTarget -Target $Properties['target']
-    Remove-WinPkgsPath -Path $target -Trash (Get-WinPkgsFileTrash -Context $Context)
+    if (-not $Properties['forget']) {
+        $target = Resolve-WinPkgsFileTarget -Target $Properties['target']
+        Remove-WinPkgsPath -Path $target -Trash (Get-WinPkgsFileTrash -Context $Context)
+    }
     Remove-WinPkgsOwned -Context $Context -Backend files -Id $Properties['target']
 }
 
