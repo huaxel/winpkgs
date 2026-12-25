@@ -37,6 +37,17 @@ Describe 'winpkgs/file' {
         Op Test $p (Op Get $p) | Should -BeTrue
     }
 
+    It 'keeps an empty file, alone or in a tree, in its desired state' {
+        [IO.File]::WriteAllBytes((Join-Path $Root 'files\empty'), [byte[]]@())
+        New-Item -ItemType Directory -Force -Path (Join-Path $Root 'files\withempty') | Out-Null
+        [IO.File]::WriteAllBytes((Join-Path $Root 'files\withempty\e'), [byte[]]@())
+        foreach ($name in 'empty', 'withempty') {
+            $p = Props "%WINPKGS_TEST_HOME%\$name" "files/$name"
+            Op Set $p (Op Get $p)
+            Op Test $p (Op Get $p) | Should -BeTrue
+        }
+    }
+
     It 'detects drift in content' {
         $p = Props '%WINPKGS_TEST_HOME%\a\hello.txt' 'files/hello.txt'
         Set-Content -LiteralPath (Join-Path $env:WINPKGS_TEST_HOME 'a\hello.txt') -Value 'tampered' -NoNewline
