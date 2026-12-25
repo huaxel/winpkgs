@@ -77,7 +77,8 @@ assemble.ps1 -Manifest m.json -Out closure -Store C:\tmp\store
 For a manifest evaluated in WSL, `-SourceRoot \\wsl.localhost\<distro>` reads
 the sources from the distro instead.
 
-It remains an experiment, and the `winpkgs` command does not use it. Fonts,
+`winpkgs.cli.nix`, or `-Nix`, has the `winpkgs` command do this for `plan`,
+`apply`, `switch` and `build`. It remains an experiment. Fonts,
 files a derivation generates (home-manager's `programs.gh`, most `settings`
 options) and the WSL distro still need a build; the manifest lists them under
 `needsBuild` and assembly refuses, since a closure missing files would have
