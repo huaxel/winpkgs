@@ -3,7 +3,8 @@
     Compared by SHA-256 so unchanged content is never rewritten.
 
     properties: target (may contain %VAR% or a leading ~), source (relative to the document),
-                merge (optional; see below)
+                merge (optional; see below), inPlace (optional: write into an
+                existing file, which keeps the hard links to it)
 
     properties.merge: the file is also written by the program it configures,
     and part of what that program writes must survive. The declared file is
@@ -341,6 +342,13 @@ function Set-WinPkgsFile {
         }
         Remove-WinPkgsPath -Path $target -Trash (Get-WinPkgsFileTrash -Context $Context)
         [IO.File]::WriteAllBytes($target, $merged.bytes)
+    } elseif ($Properties['inPlace'] -and (Test-Path -LiteralPath $target -PathType Leaf) -and
+        -not ((Get-Item -LiteralPath $target -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        # Into the file itself, so that a hard link to it sees the change. A
+        # symbolic link is replaced like any other.
+        Clear-WinPkgsReadOnly -Path $target
+        $source = Join-Path $Context['Root'] $Properties['source']
+        [IO.File]::WriteAllBytes($target, (Get-WinPkgsDesiredBytes -Path $source -Substitutions $Context['Substitutions']).bytes)
     } else {
         $source = Join-Path $Context['Root'] $Properties['source']
         Copy-WinPkgsFileTree -Source $source -Destination $target -Substitutions $Context['Substitutions'] -Trash (Get-WinPkgsFileTrash -Context $Context)

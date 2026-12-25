@@ -1450,6 +1450,7 @@
                 # btop reads only what is beside its program, which Scoop links there.
                 file %USERPROFILE%/scoop/persist/btop/btop.conf | grep -q '^vim_keys = '
                 test -z "$(file %APPDATA%/btop/btop.conf)"
+                test "$(jq -c '[.resources[] | select(.properties.inPlace) | .id]' <<<"$doc")" = '["%USERPROFILE%/scoop/persist/btop/btop.conf"]'
 
                 case "$extensions" in *"no Windows equivalent: jnoortheen.nix-ide"*) ;; *) echo "$extensions"; exit 1 ;; esac
                 case "$profile" in *"only \`default\` can be set"*) ;; *) echo "$profile"; exit 1 ;; esac

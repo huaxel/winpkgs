@@ -70,6 +70,15 @@ let
             as a whole, which also deletes anything not in the source.
           '';
         };
+        inPlace = mkOption {
+          type = types.bool;
+          default = false;
+          description = ''
+            Write a change into the file that is there, rather than replace it.
+            For a file another program holds a hard link to, which would
+            otherwise keep the old contents. A single file only.
+          '';
+        };
         merge = mkOption {
           type = types.nullOr (types.enum [ "windows-terminal" ]);
           default = null;
@@ -115,13 +124,14 @@ let
             target = "${f.target}/${rel}";
             src = file;
             merge = null;
+            inPlace = false;
           }
         ) (lib.filesystem.listFilesRecursive f.source)
       else
         [
           {
             closureName = "${toString i}-${sanitize (lastComponent f.target)}";
-            inherit (f) target merge;
+            inherit (f) target merge inPlace;
             src =
               if f.text != null then
                 pkgs.buildPackages.writeText (sanitize (lastComponent f.target)) f.text
@@ -185,7 +195,8 @@ in
         inherit (e) target;
         source = "files/${e.closureName}";
       }
-      // lib.optionalAttrs (e.merge != null) { inherit (e) merge; };
+      // lib.optionalAttrs (e.merge != null) { inherit (e) merge; }
+      // lib.optionalAttrs e.inPlace { inherit (e) inPlace; };
     }) entries;
   };
 }
