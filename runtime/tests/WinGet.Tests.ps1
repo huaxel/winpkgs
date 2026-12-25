@@ -490,6 +490,64 @@ exit [int]$env:WINPKGS_WINGET_CODE
         }
     }
 
+    Context 'an older install that is the machine''s' {
+        BeforeAll {
+            # Answers `list` with a row, and `list --scope user` as told.
+            $script:ScopedWinGet = Join-Path $TestDrive 'winget-scoped.ps1'
+            Set-Content -LiteralPath $script:ScopedWinGet -Value @'
+param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments)
+Add-Content -LiteralPath $env:WINPKGS_SCOPED_LOG -Value ($Arguments -join ' ')
+if ($Arguments -contains '--scope' -and $env:WINPKGS_SCOPED_USER -ne '1') { 'No installed package found matching input criteria.'; exit -1978335212 }
+'Git  Git.Git 2.50.0 2.55.0 winget'
+exit 0
+'@
+            $env:WINPKGS_SCOPED_LOG = Join-Path $TestDrive 'scoped-log.txt'
+        }
+        BeforeEach {
+            $script:SavedWinGet = $env:WINPKGS_WINGET
+            $env:WINPKGS_WINGET = $script:ScopedWinGet
+            Set-Content -LiteralPath $env:WINPKGS_SCOPED_LOG -Value ''
+            InModuleScope WinPkgs { Mock Test-WinPkgsWinGetModuleWorks { $false } }
+        }
+        AfterEach { $env:WINPKGS_WINGET = $script:SavedWinGet; $env:WINPKGS_SCOPED_USER = $null }
+        AfterAll { $env:WINPKGS_SCOPED_LOG = $null }
+
+        It 'is left alone by a home configuration, with a warning (upgrade: <Upgrade>)' -TestCases @(@{ Upgrade = $true }, @{ Upgrade = $false }) {
+            param($Upgrade)
+            $p = Pkg @{ upgrade = $Upgrade }
+            $c = ReadPkg $p 3>$null
+            Op Test $p $c | Should -BeTrue
+            Op Describe $p $c | Should -Be 'installed 2.50.0, for all users'
+            (ReadPkg $p 3>&1 | Where-Object { $_ -is [Management.Automation.WarningRecord] }) -join '' | Should -Match '2\.55\.0'
+        }
+
+        It 'is left alone where the module reads, too' {
+            InModuleScope WinPkgs {
+                Mock Test-WinPkgsWinGetModuleWorks { $true }
+                Mock Get-WinPkgsWinGetPackageFromModule { @{ exists = $true; version = '2.50.0'; name = 'Git'; updateAvailable = $true; available = '2.55.0' } }
+            }
+            $p = Pkg @{ upgrade = $true }
+            Op Test $p (ReadPkg $p 3>$null) | Should -BeTrue
+        }
+
+        It 'is updated when it is the user''s own' {
+            $env:WINPKGS_SCOPED_USER = '1'
+            $p = Pkg @{ upgrade = $true }
+            Op Test $p (ReadPkg $p) | Should -BeFalse
+        }
+
+        It 'is still drift for a system configuration, and against a pin' {
+            foreach ($p in (Pkg @{ upgrade = $true; scope = 'machine' }), (Pkg @{ pinned = $true })) { Op Test $p (ReadPkg $p) | Should -BeFalse }
+            Get-Content -LiteralPath $env:WINPKGS_SCOPED_LOG | Where-Object { $_ -match '--scope' } | Should -BeNullOrEmpty
+        }
+
+        It 'is not asked about when it is new enough' {
+            $p = Pkg @{ version = '2.49.0' }
+            Op Test $p (ReadPkg $p) | Should -BeTrue
+            Get-Content -LiteralPath $env:WINPKGS_SCOPED_LOG | Where-Object { $_ -match '--scope' } | Should -BeNullOrEmpty
+        }
+    }
+
     Context 'Test-WinPkgsWinGetModuleWorks' {
         It 'trusts the module everywhere but an elevated Windows PowerShell' -TestCases @(
             @{ Major = 7; Elevated = $true; Expected = $true }
