@@ -127,7 +127,48 @@ let
   # when inside it, absolute when not.
   outsideHome = lib.filter (f: lib.hasPrefix "/" f.target) files;
   inHome = lib.filter (f: !lib.hasPrefix "/" f.target) files;
-  withOnChange = lib.filter (f: f.onChange != "") files;
+  # The files with an `onChange`, found without reading it: home-manager's
+  # modules put programs' store paths in there, and evaluating those for Windows
+  # can fail (VS Code, Helix) for a script nobody runs. Even asking the module
+  # system whether the option is set reads it, to see if it is a `mkIf`, so this
+  # goes by the definitions as written. The xdg.* files reach home.file with
+  # every option set, and are looked for where they were declared.
+  withOnChange =
+    let
+      written =
+        d:
+        if d._type or null == "merge" then
+          lib.concatMap written d.contents
+        else if d._type or null == "if" then
+          lib.optionals d.condition (written d.content)
+        else if d ? _type then
+          written (d.content or { })
+        else
+          [ d ];
+      hooks =
+        option: values:
+        lib.filter (name: values.${name}.enable) (
+          lib.unique (
+            lib.concatMap
+              (
+                d:
+                lib.filter (name: lib.any (e: lib.isAttrs e && e ? onChange) (written d.value.${name})) (
+                  lib.attrNames d.value
+                )
+              )
+              (
+                lib.filter (d: !lib.hasInfix "/modules/misc/xdg" (toString d.file)) option.definitionsWithLocations
+              )
+          )
+        );
+    in
+    hooks options.home.file cfg.file
+    ++ lib.concatMap (o: hooks options.xdg.${o} config.xdg.${o}) [
+      "cacheFile"
+      "configFile"
+      "dataFile"
+      "stateFile"
+    ];
   names = fs: lib.concatMapStringsSep ", " (f: f.target) fs;
 
   # home-manager adds a package of its own to home.packages -- the file that
@@ -254,7 +295,7 @@ in
 
     warnings =
       lib.optional (withOnChange != [ ])
-        "home.file.onChange is not run on Windows: it is a POSIX shell script. winpkgs.activation runs PowerShell after an apply that changes its triggers. Set for: ${names withOnChange}"
+        "home.file.onChange is not run on Windows: it is a POSIX shell script. winpkgs.activation runs PowerShell after an apply that changes its triggers. Set for: ${lib.concatStringsSep ", " withOnChange}"
       ++
         lib.optional (otherSearchVariables != [ ])
           "home.sessionSearchVariables other than PATH are not carried to Windows: ${lib.concatStringsSep ", " otherSearchVariables}";

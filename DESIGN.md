@@ -232,7 +232,8 @@ means the right file on every platform, which is the whole point of sharing it. 
 meaning is left unevaluated: the activation script, the Nix profile, systemd and
 launchd services, news, the manual. What home-manager adds *for* the Nix profile
 (man-db, the manual, `.cache/.keep`, the session-variables script) is filtered
-out; `onChange` hooks are a warning; a target outside the home directory is an
+out; `onChange` hooks are a warning, and are never read, since what they name
+may not evaluate for Windows; a target outside the home directory is an
 error pointing at `windows.files`. `winpkgs.cli` is `programs.home-manager`.
 
 The real prize is `programs.git.enable = true` installing Git through winget

@@ -175,8 +175,25 @@ let
         bucket = found;
         # It is installed from a bucket of winpkgs' own, so scripts it looks for
         # beside itself are named where they are.
-        manifest = lib.replaceStrings [ "$bucketsdir\\\\$bucket" ] [ "$bucketsdir\\\\${found}" ] text;
+        manifest = withoutDeclaredVariables (
+          lib.replaceStrings [ "$bucketsdir\\\\$bucket" ] [ "$bucketsdir\\\\${found}" ] text
+        );
       };
+  # A variable the configuration sets is not for the app's installation to set
+  # as well: whichever came last would win, and uninstalling would remove it.
+  withoutDeclaredVariables =
+    text:
+    let
+      manifest = builtins.fromJSON text;
+      declared = lib.attrNames config.winpkgs.environment.variables;
+      trim = m: if m ? env_set then m // { env_set = removeAttrs m.env_set declared; } else m;
+      trimmed =
+        trim manifest
+        // lib.optionalAttrs (manifest ? architecture) {
+          architecture = lib.mapAttrs (_: trim) manifest.architecture;
+        };
+    in
+    if trimmed == manifest then text else builtins.toJSON trimmed;
   resolved = map lock merged;
   notInBucket = lib.filter (
     p:

@@ -26,7 +26,8 @@ in
   neovim = "neovim";
   helix = "helix";
   micro = "micro";
-  vscode = extras "vscode";
+  # Not vscode: Scoop's is the portable build, which keeps its settings beside
+  # itself and does not read the ones programs.vscode writes.
   obsidian = extras "obsidian";
 
   # command line
