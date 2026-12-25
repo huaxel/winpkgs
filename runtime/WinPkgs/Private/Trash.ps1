@@ -24,26 +24,51 @@ function Remove-WinPkgsPath {
         it that cannot be deleted is moved there instead and the rest deleted;
         without one, or when the move fails too (another volume), the deletion's
         own error is what is thrown.
+
+        A symbolic link or junction -- the path itself or anywhere below it --
+        is removed as a link and never followed: Remove-Item -Recurse under
+        Windows PowerShell 5.1, which the elevated phase may run on, deletes
+        the contents of a junction's target, and a configuration directory
+        linked to a dotfiles checkout would take the checkout with it.
     #>
     param([Parameter(Mandatory)][string]$Path, [string]$Trash)
-    if (-not (Test-Path -LiteralPath $Path)) { return }
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (-not $item) { return }
+    Remove-WinPkgsTreeItem -Item $item -Trash $Trash
+}
+
+function Test-WinPkgsLink {
+    param([Parameter(Mandatory)][IO.FileSystemInfo]$Item)
+    return [bool]($Item.Attributes -band [IO.FileAttributes]::ReparsePoint)
+}
+
+function Remove-WinPkgsTreeItem {
+    param([Parameter(Mandatory)][IO.FileSystemInfo]$Item, [string]$Trash)
+    if ($Item.PSIsContainer -and -not (Test-WinPkgsLink -Item $Item)) {
+        foreach ($child in @(Get-ChildItem -LiteralPath $Item.FullName -Force)) {
+            Remove-WinPkgsTreeItem -Item $child -Trash $Trash
+        }
+    }
+    # Files copied out of the Nix store arrive read-only.
+    if ($Item.Attributes -band [IO.FileAttributes]::ReadOnly) {
+        $Item.Attributes = $Item.Attributes -band (-bnot [IO.FileAttributes]::ReadOnly)
+    }
+    if ($Item.PSIsContainer) {
+        # Not recursive: an emptied directory, or a link to one, which goes as a link.
+        [IO.Directory]::Delete($Item.FullName, $false)
+        return
+    }
     try {
-        Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction Stop
+        [IO.File]::Delete($Item.FullName)
         return
     } catch {
-        if (-not $Trash) { throw }
+        if (-not $Trash -or (Test-WinPkgsLink -Item $Item)) { throw }
         $failure = $_
     }
-    $item = Get-Item -LiteralPath $Path -Force
-    $files = if ($item.PSIsContainer) { @(Get-ChildItem -LiteralPath $Path -File -Recurse -Force) } else { @($item) }
     New-Item -ItemType Directory -Force -Path $Trash | Out-Null
-    foreach ($f in $files) {
-        try { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop; continue } catch { }
-        $aside = Join-Path $Trash ('{0}-{1}' -f [guid]::NewGuid().ToString('N').Substring(0, 12), $f.Name)
-        try { [IO.File]::Move($f.FullName, $aside) } catch { throw $failure }
-        Write-Host "    $($f.FullName) is in use; moved aside to be deleted once it is not"
-    }
-    Remove-Item -LiteralPath $Path -Recurse -Force
+    $aside = Join-Path $Trash ('{0}-{1}' -f [guid]::NewGuid().ToString('N').Substring(0, 12), $Item.Name)
+    try { [IO.File]::Move($Item.FullName, $aside) } catch { throw $failure }
+    Write-Host "    $($Item.FullName) is in use; moved aside to be deleted once it is not"
 }
 
 function Register-WinPkgsDeleteAtRestart {
