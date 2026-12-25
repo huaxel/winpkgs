@@ -84,8 +84,11 @@ Most `settings` options are a derivation that has nixpkgs' `pkgs.formats` turn
 a value into JSON, YAML or TOML. The value is in the derivation, so the manifest
 carries text written from it (`modules/common/generated.nix`): laid out
 differently from the built file, and read back the same, which the `generated`
-check verifies against the real generators. Fonts, the WSL distro and files any
-other command makes still need a build; the manifest lists them under
+check verifies against the real generators. A font package is mostly its archive,
+and evaluation can fetch that and check it against the hash nixpkgs has
+(`modules/common/font-source.nix`); assembly then takes the font files out. A
+font that is more than that, the WSL distro and files any other command makes
+still need a build; the manifest lists them under
 `needsBuild` and assembly refuses, since a closure missing files would have
 prune delete them.
 

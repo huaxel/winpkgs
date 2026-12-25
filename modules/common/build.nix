@@ -141,6 +141,11 @@ let
   isBuilt = src: lib.any (c: c ? outputs) (lib.attrValues (builtins.getContext "${src}"));
   needsBuild = e: textOf e.src == null && isBuilt e.src;
   inherit (config.system.build) fileEntries fontEntries;
+  fontSource = import ./font-source.nix { inherit lib; };
+  fonts = map (e: {
+    inherit (e) name closureName;
+    from = fontSource e.package;
+  }) fontEntries;
 in
 {
   system.build.document = checked;
@@ -166,10 +171,11 @@ in
         if text != null then { inherit text; } else { source = "${e.src}"; }
       )
     ) (lib.filter (e: !needsBuild e) fileEntries);
+    fonts = map (f: { name = f.closureName; } // f.from) (lib.filter (f: f.from != null) fonts);
     forbidden = forbiddenInFiles;
     needsBuild =
       map (e: "file ${e.target}") (lib.filter needsBuild fileEntries)
-      ++ map (e: "font ${e.name}") fontEntries
+      ++ map (f: "font ${f.name}") (lib.filter (f: f.from == null) fonts)
       ++ lib.optional (wslToplevel != null) "the WSL distro (wsl.enable)";
   };
 

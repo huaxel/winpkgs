@@ -79,10 +79,21 @@ let
 
   # A file target, forward slashes as windows.files keys are written:
   # "AppData/Roaming/nvim/init.lua" -> "%APPDATA%/nvim/init.lua".
+  #
+  # btop on Windows (btop4win) reads the files beside its program and nothing
+  # else. Scoop, the only place it comes from here, keeps those in its persist
+  # directory and links them there, before it is installed as well as after.
+  btopDir = "${relativeToHome config.xdg.configHome}/btop/";
+  relocate =
+    rel:
+    if config.programs.btop.enable && lib.hasPrefix btopDir rel then
+      "scoop/persist/btop/${lib.removePrefix btopDir rel}"
+    else
+      rel;
   fileTarget =
     rel:
     let
-      l = locate rel;
+      l = locate (relocate rel);
     in
     if l.rest == "" then l.var else "${l.var}/${l.rest}";
 

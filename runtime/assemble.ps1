@@ -13,8 +13,8 @@
       assemble.ps1 -Manifest m.json -Out closure
       closure\runtime\winpkgs.ps1 plan -Config closure\config.json
 
-    What only a build can produce (a font package, a file a derivation
-    generates, the WSL distro) is listed in the manifest, and refused here by
+    What only a build can produce (a file some derivation makes, a font that is
+    more than its archive, the WSL distro) is listed in the manifest, and refused here by
     name: a closure is assembled whole or not at all.
 
     Only the module's JSON reader is used, so this runs wherever PowerShell does.
@@ -30,16 +30,20 @@ param(
     # The folder a manifest was evaluated into with
     # `nix eval --store file:///<folder>?compression=none`: sources are unpacked
     # from the archives there rather than read from a store on disk.
-    [string]$Store
+    [string]$Store,
+    # A nix.exe to unpack a font's .tar.xz with. Without one it is `tar`, which
+    # on Windows 10 does not know xz.
+    [string]$Nix
 )
 
 $ErrorActionPreference = 'Stop'
 . ([IO.Path]::Combine($PSScriptRoot, 'WinPkgs', 'Private', 'Json.ps1'))
 
-function Get-EntryPath([string]$Name) {
-    # A single name under files: nothing in a manifest may write elsewhere.
+function Get-EntryPath([string]$Name, [string]$Under = 'files') {
+    # A single name under files (or fonts): nothing in a manifest may write
+    # elsewhere.
     if (-not $Name -or $Name -in '.', '..' -or $Name -match '[\\/:]') { throw "Invalid file name in manifest: '$Name'" }
-    return [IO.Path]::Combine($Out, 'files', $Name)
+    return [IO.Path]::Combine($Out, $Under, $Name)
 }
 
 function Get-Text($Value, [string]$What) {
@@ -100,7 +104,7 @@ function Expand-ArchiveNode([IO.BinaryReader]$Reader, [string]$Path) {
 }
 
 $script:Unpacked = @{}
-function Expand-StorePath([string]$Source) {
+function Expand-StorePath([string]$Source, [string]$Store = $script:Store) {
     # <store>/<hash>-<name>/<rest> -> <rest> in that path, unpacked once. The
     # store is not spelled out: this file is installed with the runtime, and a
     # build refuses files that name it.
@@ -122,10 +126,58 @@ function Expand-StorePath([string]$Source) {
     return $script:Unpacked[$hash] + $rest
 }
 
-function Copy-Source([string]$Source, [string]$Destination) {
+function Get-Source([string]$Source) {
     $from = if ($Store) { Expand-StorePath $Source } else { $SourceRoot + $Source }
     if (-not (Test-Path -LiteralPath $from)) { throw "Source not found: $from" }
+    return $from
+}
+
+function Copy-Source([string]$Source, [string]$Destination) {
+    $from = Get-Source $Source
     Copy-Item -LiteralPath $from -Destination $Destination -Recurse -Force
+}
+
+function Expand-Archive([string]$Path, [string]$Name) {
+    # A tar archive, whose hash evaluation has checked, to a directory.
+    $to = Join-Path $script:Scratch "font-$Name"
+    $null = New-Item -ItemType Directory -Path $to
+    # Under a plain name: a store folder keeps it without its extension.
+    $archive = Join-Path $script:Scratch "font-$Name.tar.xz"
+    Copy-Item -LiteralPath $Path -Destination $archive
+    if (-not $Nix) {
+        & tar -xf $archive -C $to
+        if ($LASTEXITCODE -ne 0) { throw "tar could not unpack the archive of font $Name (exit $LASTEXITCODE)" }
+        return $to
+    }
+    $url = { param($p) 'file:///' + ((($p -replace '\\', '/').TrimStart('/') -split '/' | ForEach-Object { [Uri]::EscapeDataString($_) -replace '%3A', ':' }) -join '/') }
+    $path = & $Nix eval --impure --raw --extra-experimental-features nix-command --store "$(& $url $to)?compression=none" --expr "`"`${builtins.fetchTarball ''$(& $url $archive)''}`""
+    if ($LASTEXITCODE -ne 0) { throw "$Nix could not unpack the archive of font $Name (exit $LASTEXITCODE)" }
+    return Expand-StorePath "$path" $to
+}
+
+function Copy-Font($Font) {
+    $name = [string]$Font['name']
+    $to = Get-EntryPath $name 'fonts'
+    $from = if ($Font['archive']) { Expand-Archive (Get-Source $Font['archive']) $name } else { Get-Source $Font['source'] }
+    $from = (Resolve-Path -LiteralPath $from).ProviderPath.TrimEnd('\', '/')
+    $skip = if ($Font['without']) { (Join-Path $from $Font['without']) + [IO.Path]::DirectorySeparatorChar }
+    if ($Font['directory']) { $from = (Resolve-Path -LiteralPath (Join-Path $from $Font['directory'])).ProviderPath }
+    # What the package installs, `*` staying within a directory as in a shell;
+    # nothing named is everything.
+    $wanted = @(@($Font['files']) | Where-Object { $_ } | ForEach-Object { '^' + ([regex]::Escape($_) -replace '\\\*', '[^/]*') + '$' })
+    $null = New-Item -ItemType Directory -Path $to -Force
+    $count = 0
+    foreach ($file in Get-ChildItem -LiteralPath $from -Recurse -File -Force) {
+        if ($file.Extension -notin '.ttf', '.otf', '.ttc') { continue }
+        if ($skip -and $file.FullName.StartsWith([IO.Path]::GetFullPath($skip), [StringComparison]::Ordinal)) { continue }
+        $relative = $file.FullName.Substring($from.Length + 1) -replace '\\', '/'
+        if ($wanted.Count -and -not @($wanted | Where-Object { $relative -cmatch $_ }).Count) { continue }
+        $target = Join-Path $to $file.Name
+        if (Test-Path -LiteralPath $target) { throw "Font $name contains two files named $($file.Name)" }
+        Copy-Item -LiteralPath $file.FullName -Destination $target
+        $count++
+    }
+    if (-not $count) { throw "Font $name has no font files" }
 }
 
 $Manifest = (Resolve-Path -LiteralPath $Manifest).ProviderPath
@@ -149,7 +201,7 @@ if ($needsBuild.Count) {
 $utf8 = New-Object Text.UTF8Encoding $false
 try {
     New-Item -ItemType Directory -Path ([IO.Path]::Combine($Out, 'files')) -Force | Out-Null
-    if ($Store) { New-Item -ItemType Directory -Path $script:Scratch | Out-Null }
+    New-Item -ItemType Directory -Path $script:Scratch | Out-Null
     # The document travels as a string so that it is written exactly as Nix
     # serialised it, not as this PowerShell would.
     [IO.File]::WriteAllText([IO.Path]::Combine($Out, 'config.json'), (Get-Text $m['document'] 'The document'), $utf8)
@@ -163,6 +215,8 @@ try {
             Copy-Source -Source $f['source'] -Destination $path
         }
     }
+
+    foreach ($font in @($m['fonts'] | Where-Object { $_ })) { Copy-Font $font }
 
     # The build's own refusal: a file naming something that is not on the
     # machine. Text files only, as `grep -I` has it; compared byte for byte.

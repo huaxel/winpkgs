@@ -230,7 +230,11 @@
                   (
                     { pkgs, ... }:
                     {
-                      home.packages = [ pkgs.nerd-fonts.jetbrains-mono ];
+                      # An archive, and more than one.
+                      home.packages = [
+                        pkgs.nerd-fonts.jetbrains-mono
+                        pkgs.dejavu_fonts
+                      ];
                       home.file."built".source = pkgs.buildPackages.runCommand "b" { text = "no"; } "echo yes > $out";
                     }
                   )
@@ -267,7 +271,8 @@
                 }
                 refused "$leakingPath" '%USERPROFILE%/leak'
                 refused "$builtPath" 'file %USERPROFILE%/built'
-                refused "$builtPath" 'font nerd-fonts-jetbrains-mono'
+                refused "$builtPath" 'font dejavu-fonts'
+                if grep -qF 'font nerd-fonts' log; then cat log; exit 1; fi
                 echo ok > $out
               '';
 
@@ -1319,6 +1324,46 @@
                 echo ok > $out
               '';
 
+          # Fonts taken from their archives by assembly are the files the
+          # package builds to, for every way of saying which that is followed.
+          # The archives are fetched by evaluation.
+          font-sources =
+            let
+              e = home [
+                (
+                  { pkgs, ... }:
+                  {
+                    winpkgs.name = "f@f";
+                    winpkgs.cli.enable = false;
+                    home.packages = [
+                      pkgs.nerd-fonts.symbols-only # a tar.xz
+                      pkgs.hack-font # the hook
+                      pkgs.fira-code # after a cd
+                      pkgs.inter # after an rm
+                      pkgs.roboto # from a subdirectory
+                      pkgs.lato # an install phase
+                    ];
+                  }
+                )
+              ];
+            in
+            pkgs.runCommand "winpkgs-font-sources"
+              {
+                manifest = builtins.toJSON e.config.system.build.manifest;
+                passAsFile = [ "manifest" ];
+                nativeBuildInputs = [
+                  pkgs.powershell
+                  pkgs.xz
+                ];
+              }
+              ''
+                export HOME=$TMPDIR POWERSHELL_TELEMETRY_OPTOUT=1
+                pwsh -NoProfile -File ${self}/runtime/assemble.ps1 -Manifest "$manifestPath" -Out "$TMPDIR/closure"
+                test "$(ls ${e.config.system.build.toplevel}/fonts | wc -l)" = 6
+                diff -r ${e.config.system.build.toplevel}/fonts "$TMPDIR/closure/fonts"
+                echo ok > $out
+              '';
+
           # Programs whose home-manager module needs help to evaluate, or to have
           # its files read on Windows, and the parts of them that are refused.
           editors =
@@ -1347,6 +1392,10 @@
                 programs.bat.enable = true;
                 programs.k9s.enable = true;
                 programs.tealdeer.enable = true;
+                programs.btop = {
+                  enable = true;
+                  settings.vim_keys = true;
+                };
                 xdg.configFile."quiet".text = "x";
                 xdg.configFile."loud" = {
                   text = "x";
@@ -1397,6 +1446,10 @@
                 done
                 # What is not declared stays: k9s keeps its logs directory.
                 jq -e '.resources[] | select(.type == "winpkgs/scoop" and .id == "k9s") | .properties.manifest | fromjson | .env_set | has("K9S_LOGS_DIR")' <<<"$doc" >/dev/null
+
+                # btop reads only what is beside its program, which Scoop links there.
+                file %USERPROFILE%/scoop/persist/btop/btop.conf | grep -q '^vim_keys = '
+                test -z "$(file %APPDATA%/btop/btop.conf)"
 
                 case "$extensions" in *"no Windows equivalent: jnoortheen.nix-ide"*) ;; *) echo "$extensions"; exit 1 ;; esac
                 case "$profile" in *"only \`default\` can be set"*) ;; *) echo "$profile"; exit 1 ;; esac

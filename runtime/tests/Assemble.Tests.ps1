@@ -97,6 +97,45 @@ Describe 'assemble.ps1' {
         $Out | Should -Not -Exist
     }
 
+    Context 'fonts' {
+        BeforeAll {
+            $script:FontTree = Join-Path $TestDrive 'font-src'
+            foreach ($f in 'otf/A.otf', 'otf/deep/B.otf', 'ttf/C.TTF', 'extras/D.ttf', 'extras-not/E.ttc', 'web/F.woff2') {
+                $path = Join-Path $FontTree $f
+                New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force | Out-Null
+                Set-Content -LiteralPath $path -Value $f
+            }
+            function Get-Assembled([hashtable]$Font) {
+                $Font['name'] = 'f'
+                & $Assemble -Manifest (Write-Manifest @{ fonts = @($Font) }) -Out $Out | Out-Null
+                return (@(Get-ChildItem -LiteralPath ([IO.Path]::Combine($Out, 'fonts', 'f')) | ForEach-Object Name | Sort-Object) -join ' ')
+            }
+        }
+        It 'takes every font file, flat' {
+            Get-Assembled @{ source = $FontTree; files = @() } | Should -Be 'A.otf B.otf C.TTF D.ttf E.ttc'
+        }
+        It 'takes what the patterns name, within one directory' {
+            Get-Assembled @{ source = $FontTree; files = @('otf/*.otf', 'web/*') } | Should -Be 'A.otf'
+        }
+        It 'leaves a removed directory out, and goes into another' {
+            Get-Assembled @{ source = $FontTree; files = @(); without = 'extras' } | Should -Be 'A.otf B.otf C.TTF E.ttc'
+            $script:Out = "$Out-2"
+            Get-Assembled @{ source = $FontTree; files = @('*.otf'); directory = 'otf' } | Should -Be 'A.otf'
+        }
+        It 'unpacks an archive' {
+            $archive = Join-Path $TestDrive 'an archive'
+            & tar -cf $archive -C $FontTree otf
+            Get-Assembled @{ archive = $archive; files = @() } | Should -Be 'A.otf B.otf'
+        }
+        It 'refuses a font without files, or with two of one name, and leaves nothing' {
+            { Get-Assembled @{ source = $FontTree; files = @('none/*') } } | Should -Throw '*has no font files*'
+            $twice = Join-Path $TestDrive 'twice'
+            foreach ($d in 'a', 'b') { New-Item -ItemType Directory -Path (Join-Path $twice $d) -Force | Out-Null; Set-Content -LiteralPath (Join-Path (Join-Path $twice $d) 'X.ttf') -Value $d }
+            { Get-Assembled @{ source = $twice; files = @() } } | Should -Throw '*two files named X.ttf*'
+            Test-Path -LiteralPath $Out | Should -BeFalse
+        }
+    }
+
     It 'refuses a name that would leave files: <_>' -ForEach '..\x', '../x', '..', 'C:x', '' {
         { & $Assemble -Manifest (Write-Manifest @{ files = @(@{ name = $_; target = 't'; text = 't' }) }) -Out $Out } | Should -Throw '*Invalid file name*'
     }
