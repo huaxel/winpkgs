@@ -74,6 +74,25 @@ function Remove-WinPkgsScoopLockedFile {
     }
 }
 
+function Set-WinPkgsScoopInstalledBucket {
+    # The install recorded the bucket it came from, winpkgs'. Record the real
+    # one instead, so a later install from it (a version pin) finds its manifest
+    # as Scoop normally would.
+    param([Parameter(Mandatory)][string]$Name, [string]$Scope = 'user', [string]$Bucket)
+    if (-not $Bucket -or $Bucket -eq 'winpkgs') { return }
+    $root = Get-WinPkgsScoopRoot -Scope $Scope
+    $current = Join-Path $root "apps\$Name\current"
+    foreach ($file in 'scoop-install.json', 'install.json') {
+        $path = Join-Path $current $file
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+        $info = Read-WinPkgsScoopJson -Path $path
+        if (-not $info -or -not $info.ContainsKey('bucket')) { return }
+        $info['bucket'] = $Bucket
+        [IO.File]::WriteAllText($path, ($info | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding $false))
+        return
+    }
+}
+
 function Read-WinPkgsScoopJson {
     param([Parameter(Mandatory)][string]$Path)
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
@@ -196,6 +215,7 @@ function Set-WinPkgsScoopPackage {
     $machine = $Properties['scope'] -eq 'machine'
 
     if (-not $Current['exists'] -or ($version -and $Current['version'] -ine $version)) {
+        $originBucket = $bucket
         if ($Properties['manifest']) {
             $locked = Get-WinPkgsScoopLockedPath -Name $name
             New-Item -ItemType Directory -Force -Path (Split-Path -Parent $locked) | Out-Null
@@ -209,6 +229,9 @@ function Set-WinPkgsScoopPackage {
         $arguments = @('install', $spec)
         if ($machine) { $arguments += '--global' }
         Invoke-WinPkgsScoop -ScoopArguments $arguments | Out-Null
+        if ($Properties['manifest']) {
+            Set-WinPkgsScoopInstalledBucket -Name $name -Scope $(if ($machine) { 'machine' } else { 'user' }) -Bucket $originBucket
+        }
 
         $after = Get-WinPkgsScoopApp -Properties $Properties -Context $Context
         if ($version -and $after['version'] -and $after['version'] -ine $version) {

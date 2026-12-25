@@ -25,8 +25,9 @@ if ($Arguments[0] -eq 'install') {
     $base = if ($Arguments -contains '--global') { $env:WINPKGS_SCOOP_GLOBAL_ROOT } else { $env:WINPKGS_SCOOP_ROOT }
     $cur = Join-Path $base "apps\$app\current"
     New-Item -ItemType Directory -Force -Path $cur | Out-Null
+    $bucket = if ($spec -match '^([^/]+)/') { $Matches[1] } else { 'main' }
     @{ version = $ver } | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $cur 'scoop-manifest.json') -Encoding utf8
-    @{ bucket = 'main'; architecture = '64bit' } | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $cur 'scoop-install.json') -Encoding utf8
+    @{ bucket = $bucket; architecture = '64bit' } | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $cur 'scoop-install.json') -Encoding utf8
 }
 exit 0
 '@
@@ -82,6 +83,7 @@ Describe 'winpkgs/scoop with a locked manifest' {
         SetApp (Lock '1.0')
         Calls | Should -Be 'install winpkgs/lockme@1.0'
         [IO.File]::ReadAllText($Locked) | Should -Be '{"version":"1.0","url":"https://x"}'
+        (Op Get (Lock '1.0')).bucket | Should -Be 'extras'
         Op Test (Lock '1.0') (Op Get (Lock '1.0')) | Should -BeTrue
     }
 
