@@ -19,27 +19,30 @@ function Stage([string]$Name, [int]$Minutes, [string[]]$Arguments) {
     return
 }
 
+# An in-memory store whose paths are spelled /nix/store: with the Windows store
+# (C:\ProgramData\nix\store) mounting any flake input crashes.
+$store = @('--store', 'dummy://?read-only=false')
 Stage version 2 @('--version')
-Stage arithmetic 2 @('eval', '--expr', '1+1')
-Stage nixpkgs 30 @('eval', '--impure', '--json', '--file', 'experiment/nixpkgs.nix')
-Stage system 50 @('eval', '--impure', '--json', '--show-trace', '--file', 'experiment/system.nix')
-Stage home 30 @('eval', '--impure', '--json', '--show-trace', '--file', 'experiment/home.nix')
+Stage nixpkgs 30 (@('eval', '--impure', '--json', '--file', 'experiment/nixpkgs.nix') + $store)
+Stage system 50 (@('eval', '--impure', '--json', '--show-trace', '--file', 'experiment/system.nix') + $store)
+Stage home 30 (@('eval', '--impure', '--json', '--show-trace', '--file', 'experiment/home.nix') + $store)
 
 foreach ($k in 'system', 'home') {
     if ($summary[$k] -notlike 'exit 0,*') { continue }
-    $here = Get-Content "results/$k.out" -Raw | ConvertFrom-Json -AsHashtable
-    $there = Get-Content "reference/$k.json" -Raw | ConvertFrom-Json -AsHashtable
-    $summary["$k document same as Linux"] = $here.document -ceq $there.document
-    $summary["$k needsBuild"] = $here.needsBuild -join '; '
+    $summary["$k manifest identical to Linux"] = (Get-Content "results/$k.out" -Raw).TrimEnd() -ceq (Get-Content "reference/$k.json" -Raw).TrimEnd()
 }
 if ($summary['system'] -like 'exit 0,*') {
-    & pwsh -NoProfile -File runtime/assemble.ps1 -Manifest results/system.out -Out results/closure *> results/assemble.log
+    # Nothing of an in-memory store is on disk, so the one source this manifest
+    # has, the runtime, is taken from the checkout.
+    $m = Get-Content results/system.out -Raw | ConvertFrom-Json -AsHashtable
+    $m.runtime = (Resolve-Path runtime).Path
+    $m | ConvertTo-Json -Depth 20 | Set-Content results/system-local.json
+    & pwsh -NoProfile -File runtime/assemble.ps1 -Manifest results/system-local.json -Out results/closure *> results/assemble.log
     $summary['assemble'] = "exit $LASTEXITCODE"
     if ($LASTEXITCODE -eq 0) {
         & pwsh -NoProfile -File results/closure/runtime/winpkgs.ps1 plan -Config results/closure/config.json *> results/plan.log
         $summary['plan'] = "exit $LASTEXITCODE"
     }
-    Get-Content results/assemble.log, results/plan.log -ErrorAction SilentlyContinue
 }
 Write-Host '=== SUMMARY ==='
 $summary.GetEnumerator() | ForEach-Object { "SUMMARY $($_.Key): $($_.Value)" } | Tee-Object results/summary.txt
