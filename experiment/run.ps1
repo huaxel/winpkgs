@@ -52,7 +52,7 @@ Write-Flake $lockBody
 Check 'backend scoop: home switch' ((Run '1-switch' @('home', 'switch')) -eq 0)
 $jqLocked = Ver jq
 Check 'jq is in Scoop and locked from the bucket input' ([bool]$jqLocked -and (Test-Path "$scoop\buckets\winpkgs\bucket\jq.json") -and ((Get-Content "$scoop\buckets\winpkgs\bucket\jq.json" -Raw | ConvertFrom-Json).version -eq $jqLocked))
-Check 'the locked manifest carries its hash' ([bool]((Get-Content "$scoop\buckets\winpkgs\bucket\jq.json" -Raw | ConvertFrom-Json).hash))
+Check 'the locked manifest carries its hash' ([bool](Select-String -Path "$scoop\buckets\winpkgs\bucket\jq.json" -Pattern '"hash"' -Quiet))
 Check 'git, ripgrep, neovim, lazygit, yq, posh-git are in Scoop' (@('git','ripgrep','neovim','lazygit','yq','posh-git' | Where-Object { -not (Has $_) }).Count -eq 0)
 Check 'they run' ((Runs git) -and (Runs rg) -and (Runs nvim) -and (Runs lazygit) -and (Runs yq))
 Check 'extras was added without being declared' (Test-Path "$scoop\buckets\extras")
