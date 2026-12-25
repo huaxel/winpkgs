@@ -284,7 +284,7 @@ function Invoke-Native {
         $closure = Join-Path $work 'closure'
         $code = Invoke-NativeNix -Store $store -OutFile $manifest -NixArgs 'eval', '--no-eval-cache', '--json', $attribute
         if ($code -ne 0) { throw "nix eval failed (exit $code)" }
-        & (Join-Path $PSScriptRoot 'assemble.ps1') -Manifest $manifest -Out $closure -Store $store | Out-Null
+        & (Join-Path $PSScriptRoot 'assemble.ps1') -Manifest $manifest -Out $closure -Store $store -Nix ([Environment]::ExpandEnvironmentVariables($Nix)) | Out-Null
         if ($Verb -eq 'build') {
             Remove-Item -LiteralPath $store -Recurse -Force
             $keep = $true
