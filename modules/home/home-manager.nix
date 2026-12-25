@@ -271,6 +271,8 @@ in
           f:
           lib.nameValuePair (fileTarget f.target) {
             inherit (f) source recursive;
+            # Scoop's link to it is a hard link.
+            inPlace = config.programs.btop.enable && f.target == "${btopDir}btop.conf";
           }
         ) inHome
       )

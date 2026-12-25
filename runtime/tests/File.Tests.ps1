@@ -100,6 +100,20 @@ Describe 'winpkgs/file' {
         @($owning.State.owned.files).Count | Should -Be 0
     }
 
+    It 'writes into a file others link to only when told to' {
+        foreach ($inPlace in $true, $false) {
+            $file = Join-Path $TestDrive "linked-$inPlace.txt"; $link = Join-Path $TestDrive "link-$inPlace.txt"
+            [IO.File]::WriteAllText($file, 'a longer text than the new one')
+            New-Item -ItemType HardLink -Path $link -Value $file | Out-Null
+            $p = Props $file 'files/hello.txt'
+            $p['inPlace'] = $inPlace
+            Op Set $p (Op Get $p)
+            [IO.File]::ReadAllText($file) | Should -Be 'hello'
+            [IO.File]::ReadAllText($link) | Should -Be $(if ($inPlace) { 'hello' } else { 'a longer text than the new one' })
+            Op Test $p (Op Get $p) | Should -BeTrue
+        }
+    }
+
     It 'throws when the source is missing from the closure' {
         $p = Props '%WINPKGS_TEST_HOME%\a\hello.txt' 'files/nope.txt'
         { Op Test $p (Op Get $p) } | Should -Throw '*missing from closure*'
