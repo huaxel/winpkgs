@@ -27,6 +27,8 @@
     ./masir.nix
     ./flow-launcher.nix
     ./gh.nix
+    ./editors.nix
+    ./config-dirs.nix
     ./gsudo.nix
   ];
 }

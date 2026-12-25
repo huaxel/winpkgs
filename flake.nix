@@ -1319,6 +1319,91 @@
                 echo ok > $out
               '';
 
+          # Programs whose home-manager module needs help to evaluate, or to have
+          # its files read on Windows, and the parts of them that are refused.
+          editors =
+            let
+              conf =
+                extra:
+                home [
+                  {
+                    winpkgs.name = "e@e";
+                    winpkgs.cli.enable = false;
+                    winpkgs.powershell.ensure = false;
+                    winpkgs.backend = "scoop";
+                  }
+                  extra
+                ];
+              e = conf {
+                programs.vscode = {
+                  enable = true;
+                  profiles.default.userSettings."editor.fontSize" = 12;
+                };
+                programs.helix = {
+                  enable = true;
+                  settings.theme = "x";
+                  extraConfig = "[editor]\nmouse = false\n";
+                };
+                programs.bat.enable = true;
+                programs.k9s.enable = true;
+                programs.tealdeer.enable = true;
+                xdg.configFile."quiet".text = "x";
+                xdg.configFile."loud" = {
+                  text = "x";
+                  onChange = "echo";
+                };
+              };
+              vscode =
+                extra:
+                failed (conf {
+                  programs.vscode = {
+                    enable = true;
+                  }
+                  // extra;
+                });
+            in
+            pkgs.runCommand "winpkgs-editors"
+              {
+                doc = document e;
+                manifest = builtins.toJSON e.config.system.build.manifest;
+                passAsFile = [ "manifest" ];
+                warnings = lib.concatStringsSep "\n" e.config.warnings;
+                inherit (e.config.system.build) toplevel;
+                extensions = vscode {
+                  profiles.default.extensions = [ e._module.args.pkgs.vscode-extensions.jnoortheen.nix-ide ];
+                };
+                profile = vscode { profiles.work.userSettings.x = 1; };
+                owned = vscode { mutableExtensionsDir = false; };
+                nativeBuildInputs = [
+                  pkgs.jq
+                  pkgs.python3
+                ];
+              }
+              ''
+                test "$(jq -c .needsBuild "$manifestPath")" = '[]'
+                file() { jq -r --arg t "$1" '.files[] | select(.target == $t) | .text' "$manifestPath"; }
+                test "$(file %APPDATA%/Code/User/settings.json | jq -c .)" = '{"editor.fontSize":12}'
+                file %APPDATA%/helix/config.toml | python3 -c 'import sys, tomllib; assert tomllib.loads(sys.stdin.read()) == {"theme": "x", "editor": {"mouse": False}}'
+
+                for f in loud helix/config.toml; do
+                  case "$warnings" in *"onChange is not run"*"$f"*) ;; *) echo "$warnings"; exit 1 ;; esac
+                done
+                case "$warnings" in *quiet* | *.vscode*) echo "$warnings"; exit 1 ;; esac
+
+                # Each reads what was written, whatever Scoop's manifest says.
+                for v in BAT_CONFIG_DIR:bat K9S_CONFIG_DIR:k9s TEALDEER_CONFIG_DIR:tealdeer; do
+                  test "$(jq -r --arg n "''${v%:*}" '.resources[] | select(.type == "winpkgs/environment" and .properties.name == $n) | .properties.value' <<<"$doc")" = "%APPDATA%\\''${v#*:}"
+                  jq -e --arg n "''${v%:*}" --arg a "''${v#*:}" '.resources[] | select(.type == "winpkgs/scoop" and .id == $a) | .properties.manifest | fromjson | (.env_set // {}) | has($n) | not' <<<"$doc" >/dev/null
+                done
+                # What is not declared stays: k9s keeps its logs directory.
+                jq -e '.resources[] | select(.type == "winpkgs/scoop" and .id == "k9s") | .properties.manifest | fromjson | .env_set | has("K9S_LOGS_DIR")' <<<"$doc" >/dev/null
+
+                case "$extensions" in *"no Windows equivalent: jnoortheen.nix-ide"*) ;; *) echo "$extensions"; exit 1 ;; esac
+                case "$profile" in *"only \`default\` can be set"*) ;; *) echo "$profile"; exit 1 ;; esac
+                case "$owned" in *"would delete the extensions"*) ;; *) echo "$owned"; exit 1 ;; esac
+                echo ok > $out
+              '';
+
           # scoop.packages: each entry becomes a winpkgs/scoop resource with
           # its name, optional bucket, optional exact version pin, and the
           # scope of the configuration. The other scope is refused by name,
