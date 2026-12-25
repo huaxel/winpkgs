@@ -21,6 +21,9 @@ function Write-Flake([string]$body) {
 {
   inputs.winpkgs.url = "github:huaxel/winpkgs/$env:WINPKGS_REV";
   outputs = { self, winpkgs }: {
+    windowsConfigurations.ci = winpkgs.lib.windowsSystem {
+      modules = [ ({ pkgs, ... }: { winpkgs.name = "ci"; winpkgs.backend = "scoop"; environment.systemPackages = [ pkgs.just ]; }) ];
+    };
     windowsHomeConfigurations."$env:USERNAME@ci" = winpkgs.lib.homeConfiguration {
       modules = [ ({ pkgs, ... }: {
         winpkgs.name = "$env:USERNAME@ci";
@@ -33,49 +36,32 @@ function Write-Flake([string]$body) {
 }
 "@)
 }
-$one = 'home.file."marker.txt".text = "one"; scoop.buckets = [ "extras" ]; scoop.packages = [ "fd" { name = "jq"; version = "1.7.1"; } { name = "posh-git"; bucket = "extras"; } ];'
-Write-Flake $one
-Say "scoop preinstalled on runner: $(Test-Path $scoop)"
-Check 'without Scoop: switch fails' ((Run '0-noscoop' @('home', 'switch')) -ne 0)
-Check 'without Scoop: says so' ([bool](Select-String -Path "$results\0-noscoop.log" -Pattern 'Scoop is not installed' -SimpleMatch))
-Check 'without Scoop: nothing was changed' (-not (Test-Path "$HOME\marker.txt"))
 
+# As on a machine without git: whether Scoop can add a bucket then is the point.
+$env:Path = ($env:Path -split ';' | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'git.exe')) }) -join ';'
+Say "git on PATH before: $([bool](Get-Command git -ErrorAction SilentlyContinue))"
 Invoke-RestMethod https://get.scoop.sh -OutFile results\install-scoop.ps1
 & powershell -NoProfile -ExecutionPolicy Bypass -File results\install-scoop.ps1 -RunAsAdmin *> "$results\install-scoop.log"
-Say "Scoop installed by its own installer: $(Test-Path "$scoop\apps\scoop\current\bin\scoop.ps1")"
+function Has([string]$app) { Test-Path "$scoop\apps\$app\current" }
+function Runs([string]$exe) { $null = & "$scoop\shims\$exe.exe" --version 2>&1; $LASTEXITCODE -eq 0 }
 
-Check 'switch installs bucket and packages' ((Run '1-switch' @('home', 'switch')) -eq 0)
-Check 'bucket extras added' (Test-Path "$scoop\buckets\extras")
-Say "versions: fd=$(Ver fd) jq=$(Ver jq) posh-git=$(Ver posh-git)"
-Check 'jq is exactly the pinned 1.7.1' ((Ver jq) -eq '1.7.1')
-Check 'jq runs' ((& "$scoop\shims\jq.exe" --version) -match '1\.7\.1')
-Check 'fd runs' ((& "$scoop\shims\fd.exe" --version) -match '^fd ')
-Check 'posh-git came from extras' ((Get-Content "$scoop\apps\posh-git\current\scoop-install.json" -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json).bucket -eq 'extras')
+$pk = 'programs.git.enable = true; home.packages = [ pkgs.ripgrep pkgs.neovim pkgs.lazygit pkgs.yq-go (pkgs.winpkgs.viaWinget pkgs.fd) (pkgs.winpkgs.fromScoop "extras/posh-git") ];'
+Write-Flake ('winpkgs.backend = "scoop"; ' + $pk)
+& powershell -NoProfile -ExecutionPolicy Bypass -File runtime\bootstrap.ps1 *> "$results\0-bootstrap.log"
+Check 'backend scoop: home switch' ((Run '1-switch' @('home', 'switch')) -eq 0)
+Check 'git, ripgrep, neovim, lazygit, yq, posh-git are in Scoop' (@('git','ripgrep','neovim','lazygit','yq','posh-git' | Where-Object { -not (Has $_) }).Count -eq 0)
+Check 'they run' ((Runs git) -and (Runs rg) -and (Runs nvim) -and (Runs lazygit) -and (Runs yq))
+Check 'extras was added without being declared' (Test-Path "$scoop\buckets\extras")
+Check 'fd went to winget, not Scoop' (-not (Has fd) -and [bool](Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" -Recurse -Filter fd.exe -ErrorAction SilentlyContinue))
+Check 'git config was written' (Test-Path "$env:APPDATA\git\config")
 $null = Run '2-plan' @('home', 'plan'); Check 'plan afterwards has nothing to do' (Quiet '2-plan')
 
-& "$scoop\shims\scoop.ps1" install dust *> $null
-Write-Flake 'home.file."marker.txt".text = "two"; scoop.packages = [ { name = "jq"; version = "1.8.1"; } ];'
-Check 'switch: new pin, others dropped' ((Run '3-switch' @('home', 'switch')) -eq 0)
-Check 'jq moved to 1.8.1' ((Ver jq) -eq '1.8.1')
-Check 'fd and posh-git uninstalled' (-not (Test-Path "$scoop\apps\fd") -and -not (Test-Path "$scoop\apps\posh-git"))
-Check 'bucket extras removed' (-not (Test-Path "$scoop\buckets\extras"))
-Check 'dust, installed by hand, left alone' (Test-Path "$scoop\apps\dust\current")
-$null = Run '4-plan' @('home', 'plan'); Check 'plan afterwards has nothing to do (2)' (Quiet '4-plan')
+Write-Flake 'winpkgs.backend = "winget"; home.packages = [ pkgs.ripgrep ];'
+Check 'switch the backend to winget' ((Run '3-switch' @('home', 'switch')) -eq 0)
+Check 'ripgrep moved: gone from Scoop, there from winget' (-not (Has ripgrep) -and [bool](Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" -Recurse -Filter rg.exe -ErrorAction SilentlyContinue))
+Check 'the rest was uninstalled' (@('git','neovim','lazygit','yq','posh-git' | Where-Object { Has $_ }).Count -eq 0)
 
-$rt = "$env:LOCALAPPDATA\winpkgs\home\generations"
-$entry = Get-ChildItem $rt -Recurse -Filter winpkgs.ps1 | Select-Object -Last 1
-& pwsh -NoProfile -File $entry.FullName rollback -Kind home *> "$results\5-rollback.log"; $c = $LASTEXITCODE
-Check 'rollback exits 0' ($c -eq 0)
-Check 'rollback: jq back to 1.7.1' ((Ver jq) -eq '1.7.1')
-Check 'rollback: fd, posh-git and extras back' ((Ver fd) -and (Ver posh-git) -and (Test-Path "$scoop\buckets\extras"))
-
-# winget, after the preparation every winpkgs machine gets.
-& powershell -NoProfile -ExecutionPolicy Bypass -File runtime\bootstrap.ps1 *> "$results\6-bootstrap.log"; Say "bootstrap exit=$LASTEXITCODE"
-Write-Flake 'home.packages = [ pkgs.ripgrep ];'
-Check 'WINGET switch installs ripgrep' ((Run '7-winget' @('home', 'switch')) -eq 0)
-Check 'WINGET rg.exe is there' ([bool](Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet" -Recurse -Filter rg.exe -ErrorAction SilentlyContinue))
-$null = Run '8-plan' @('home', 'plan'); Check 'WINGET plan afterwards has nothing to do' (Quiet '8-plan')
-Write-Flake ''
-Check 'WINGET switch without it' ((Run '9-winget' @('home', 'switch')) -eq 0)
-Check 'WINGET ripgrep is gone' (-not (Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" -Recurse -Filter rg.exe -ErrorAction SilentlyContinue))
+Check 'SYSTEM switch, --global' ((Run '4-system' @('system', 'switch')) -eq 0)
+Check 'SYSTEM just is in the machine root' (Test-Path "$env:ProgramData\scoop\apps\just\current\just.exe")
+$null = Run '5-plan' @('system', 'plan'); Check 'SYSTEM plan afterwards has nothing to do' (Quiet '5-plan')
 exit 0
