@@ -64,7 +64,7 @@ Check 'none of the fonts are there before' (@($before | Where-Object { $_ -match
 Check 'home switch with fonts, no WSL, no build' ((Run '1-switch' @('home', 'switch')) -eq 0)
 $after = & powershell -NoProfile -Command "Add-Type -AssemblyName System.Drawing; (New-Object System.Drawing.Text.InstalledFontCollection).Families.Name"
 $after | Set-Content "$results\families.txt"
-foreach ($f in 'JetBrainsMono Nerd Font', 'Inter Variable', 'Hack') { Check "Windows lists the font $f" ($after -contains $f) }
+foreach ($f in 'JetBrainsMono NF', 'Inter Variable Text', 'Hack') { Check "Windows lists the font $f" ($after -contains $f) }
 $files = @(Get-ChildItem "$env:LOCALAPPDATA\Microsoft\Windows\Fonts" -ErrorAction SilentlyContinue)
 Say "font files: $($files.Count)"
 Check 'every file the packages have: 96 + 3 + 20 + 4' ($files.Count -eq 123)
