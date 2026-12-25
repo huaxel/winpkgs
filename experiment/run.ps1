@@ -14,7 +14,7 @@ function Run([string]$log, [string[]]$a) {
     return $c
 }
 function Quiet([string]$log) { [bool](Select-String -Path "$results\$log.log" -Pattern '0 to create, 0 to update, 0 to delete, 0 to remove') }
-function Ver([string]$app) { $m = "$scoop\apps\$app\current\manifest.json"; if (Test-Path $m) { (Get-Content $m -Raw | ConvertFrom-Json).version } }
+function Ver([string]$app) { $m = "$scoop\apps\$app\current\scoop-manifest.json"; if (Test-Path $m) { (Get-Content $m -Raw | ConvertFrom-Json).version } }
 New-Item -ItemType Directory $cfg | Out-Null
 function Write-Flake([string]$body) {
     [IO.File]::WriteAllText("$cfg\flake.nix", @"
@@ -50,7 +50,7 @@ Say "versions: fd=$(Ver fd) jq=$(Ver jq) posh-git=$(Ver posh-git)"
 Check 'jq is exactly the pinned 1.7.1' ((Ver jq) -eq '1.7.1')
 Check 'jq runs' ((& "$scoop\shims\jq.exe" --version) -match '1\.7\.1')
 Check 'fd runs' ((& "$scoop\shims\fd.exe" --version) -match '^fd ')
-Check 'posh-git came from extras' ((Get-Content "$scoop\apps\posh-git\current\install.json" -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json).bucket -eq 'extras')
+Check 'posh-git came from extras' ((Get-Content "$scoop\apps\posh-git\current\scoop-install.json" -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json).bucket -eq 'extras')
 $null = Run '2-plan' @('home', 'plan'); Check 'plan afterwards has nothing to do' (Quiet '2-plan')
 
 & "$scoop\shims\scoop.ps1" install dust *> $null
