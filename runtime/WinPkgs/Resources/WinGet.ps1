@@ -94,8 +94,25 @@ function Test-WinPkgsWinGetModuleWorks {
         Get-WinPkgsElevationHost falls back to Windows PowerShell exactly when
         pwsh is the MSIX build, which makes this the machine-scope phase on any
         machine whose only pwsh came from winget 7.6 or newer.
+
+        That is the pair known beforehand. A host found out by the failure
+        itself (Test-WinPkgsWinGetUnreachable) is remembered for the rest of
+        the run, since each further try can stall before it fails.
     #>
+    if ($script:WinGetModuleUnreachable) { return $false }
     return -not ($PSVersionTable.PSVersion.Major -lt 6 -and (Test-WinPkgsElevated))
+}
+
+$script:WinGetModuleUnreachable = $false
+
+function Test-WinPkgsWinGetUnreachable {
+    # Whether a failure of the module is 0x800706BA: it could not bring up
+    # winget at all, so winget never heard of the request and winget.exe may be
+    # asked instead without anything happening twice. Remembers that it was.
+    param([Parameter(Mandatory)][Management.Automation.ErrorRecord]$ErrorRecord)
+    if ($ErrorRecord.Exception.Message -notmatch '-2147023174|0x800706BA') { return $false }
+    $script:WinGetModuleUnreachable = $true
+    return $true
 }
 
 function ConvertFrom-WinPkgsWinGetList {
@@ -316,7 +333,8 @@ function Invoke-WinPkgsWinGetStep {
         User for a user, Version only when the document names one (a Version
         key binds even when its value is null, and the latest policy asks for
         whatever winget has). Where the module cannot reach winget
-        (Test-WinPkgsWinGetModuleWorks) the same request goes to winget.exe.
+        (Test-WinPkgsWinGetModuleWorks, or the module's own failure to) the same
+        request goes to winget.exe. Any other failure is the answer.
     #>
     param(
         [Parameter(Mandatory)][ValidateSet('install', 'upgrade', 'uninstall')][string]$Verb,
@@ -328,6 +346,23 @@ function Invoke-WinPkgsWinGetStep {
         Invoke-WinPkgsWinGetCli -Verb $Verb -Properties $Properties -Version $Version -What $What
         return
     }
+    try {
+        Invoke-WinPkgsWinGetModule -Verb $Verb -Properties $Properties -Version $Version -What $What
+    } catch {
+        if (-not (Test-WinPkgsWinGetUnreachable $_)) { throw }
+        Write-Warning "the WinGet client module cannot reach winget here; using winget.exe to $What"
+        Invoke-WinPkgsWinGetCli -Verb $Verb -Properties $Properties -Version $Version -What $What
+    }
+}
+
+function Invoke-WinPkgsWinGetModule {
+    # Invoke-WinPkgsWinGetStep's request, through the module.
+    param(
+        [Parameter(Mandatory)][ValidateSet('install', 'upgrade', 'uninstall')][string]$Verb,
+        [Parameter(Mandatory)][hashtable]$Properties,
+        [string]$Version,
+        [Parameter(Mandatory)][string]$What
+    )
     Import-WinPkgsWinGetClient
     $id = [string]$Properties['id']
     $scope = [string]$Properties['scope']
@@ -495,6 +530,7 @@ function Get-WinPkgsWinGetPackage {
     if (Test-WinPkgsWinGetModuleWorks) {
         try { return (Get-WinPkgsWinGetPackageFromModule -Properties $Properties) }
         catch {
+            $null = Test-WinPkgsWinGetUnreachable $_
             Write-Warning "the WinGet client module could not read $($Properties['id']) ($($_.Exception.Message)); asking winget.exe instead"
         }
     }

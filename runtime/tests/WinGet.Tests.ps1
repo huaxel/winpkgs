@@ -455,6 +455,7 @@ exit [int]$env:WINPKGS_WINGET_CODE
 
     Context 'which reader is used' {
         BeforeEach { ClearCalls }
+        AfterEach { InModuleScope WinPkgs { $script:WinGetModuleUnreachable = $false } }
 
         It 'uses the module where the module can read' {
             InModuleScope WinPkgs {
@@ -564,6 +565,33 @@ exit $code
             Mock Install-WinGetPackage { throw 'Install-WinGetPackage must not be reached' }
             Mock Update-WinGetPackage { throw 'Update-WinGetPackage must not be reached' }
             Mock Uninstall-WinGetPackage { throw 'Uninstall-WinGetPackage must not be reached' }
+        }
+    }
+
+    Context 'a host found out by the failure' {
+        BeforeEach {
+            InModuleScope WinPkgs {
+                Mock Test-WinPkgsWinGetModuleWorks { -not $script:WinGetModuleUnreachable }
+                Mock Import-WinPkgsWinGetClient { }
+                Mock Install-WinGetPackage { throw 'Failed to create instance: -2147023174' }
+            }
+        }
+        AfterEach { InModuleScope WinPkgs { $script:WinGetModuleUnreachable = $false } }
+
+        It 'asks winget.exe when the module cannot reach winget, and does not try the module again' {
+            SetPkg (Pkg) @{ exists = $false } 3>$null
+            SetPkg (Pkg @{ id = 'Other.Other' }) @{ exists = $false } 3>$null
+            $calls = @(Calls)
+            $calls.Count | Should -Be 2
+            $calls[0] | Should -Match '^install --id Git\.Git .*--version 2\.51\.0 --scope user'
+            $calls[1] | Should -Match '^install --id Other\.Other '
+            InModuleScope WinPkgs { Should -Invoke Install-WinGetPackage -Exactly -Times 1 }
+        }
+
+        It 'takes any other failure for the answer' {
+            InModuleScope WinPkgs { Mock Install-WinGetPackage { throw 'The installer crashed halfway' } }
+            Message { SetPkg (Pkg) @{ exists = $false } } | Should -Match 'crashed halfway'
+            Calls | Should -BeNullOrEmpty
         }
     }
 
