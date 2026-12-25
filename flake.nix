@@ -29,6 +29,27 @@
       url = "github:microsoft/winget-pkgs";
       flake = false;
     };
+
+    # Scoop's buckets, for the same reason: a commit of one holds, for every
+    # app, the manifest that installs its latest version, hashes included. The
+    # manifest of each declared app travels in the document and is what Scoop
+    # installs from, so the version is this lock file's and not the day's.
+    scoop-main = {
+      url = "github:ScoopInstaller/Main";
+      flake = false;
+    };
+    scoop-extras = {
+      url = "github:ScoopInstaller/Extras";
+      flake = false;
+    };
+    scoop-versions = {
+      url = "github:ScoopInstaller/Versions";
+      flake = false;
+    };
+    scoop-java = {
+      url = "github:ScoopInstaller/Java";
+      flake = false;
+    };
   };
 
   outputs =
@@ -38,6 +59,10 @@
       nixos-wsl,
       home-manager,
       winget-pkgs,
+      scoop-main,
+      scoop-extras,
+      scoop-versions,
+      scoop-java,
     }:
     let
       inherit (nixpkgs) lib;
@@ -56,6 +81,12 @@
           home-manager
           winget-pkgs
           ;
+        scoopBuckets = {
+          main = scoop-main;
+          extras = scoop-extras;
+          versions = scoop-versions;
+          java = scoop-java;
+        };
       };
 
       # The documentation site, generated from this flake: the option trees,
@@ -1024,6 +1055,24 @@
                 missing = lib.concatStringsSep " " (
                   lib.filter (n: !(pkgs ? ${n})) (lib.attrNames (import ./overlays/scoop.nix))
                 );
+                # Every app the table names is in its locked bucket.
+                notInBucket =
+                  let
+                    trees = viaScoop.config.scoop.manifests;
+                    app = lib.mapAttrsToList (
+                      _: e:
+                      if builtins.isString e then
+                        {
+                          name = e;
+                          bucket = "main";
+                        }
+                      else
+                        e
+                    ) (import ./overlays/scoop.nix);
+                  in
+                  lib.concatMapStringsSep " " (a: "${a.bucket}/${a.name}") (
+                    lib.filter (a: !(builtins.pathExists "${trees.${a.bucket}}/bucket/${a.name}.json")) app
+                  );
                 nativeBuildInputs = [ pkgs.jq ];
               }
               ''
@@ -1041,7 +1090,77 @@
 
                 test "$(jq -r '.resources[] | select(.type == "winpkgs/scoop") | "\(.id) \(.properties.scope)"' <<<"$systemDoc")" = "7zip machine"
                 test "$exes" = '%ProgramFiles%\Neovim\bin\nvim.exe|%USERPROFILE%\scoop\shims\nvim.exe|%USERPROFILE%\scoop\shims\yq.exe' || { echo "$exes"; exit 1; }
+                test -z "$notInBucket" || { echo "scoop.nix apps missing from the locked buckets: $notInBucket"; exit 1; }
+                test "$(jq -r '.resources[] | select(.id == "ripgrep") | .properties | .version == (.manifest | fromjson | .version)' <<<"$scoopDoc")" = true
                 test -z "$missing" || { echo "scoop.nix names missing from nixpkgs: $missing"; exit 1; }
+                echo ok > $out
+              '';
+
+          # An app's manifest comes from its locked bucket: with it the version
+          # Scoop is held to. A version asked for by hand, a nightly, and an app
+          # of a bucket nothing locks go without; a bucket is found for an app
+          # that names none; one the bucket lacks is refused; and a manifest that
+          # looks for scripts in its own bucket finds them in the real one.
+          scoop-lock =
+            let
+              # Laid out like the real buckets.
+              fixture = ./example/scoop;
+              locked =
+                packages: extra:
+                home [
+                  {
+                    winpkgs.name = "l@l";
+                    winpkgs.cli.enable = false;
+                    winpkgs.powershell.ensure = false;
+                    scoop.manifests = lib.mkForce {
+                      main = "${fixture}/main";
+                      extras = "${fixture}/extras";
+                    };
+                    scoop.packages = packages;
+                  }
+                  extra
+                ];
+            in
+            pkgs.runCommand "winpkgs-scoop-lock"
+              {
+                doc = document (
+                  locked [
+                    "tool"
+                    "gadget"
+                    "nightly-app"
+                    "elsewhere"
+                    {
+                      name = "held";
+                      version = "0.9";
+                    }
+                    {
+                      name = "other";
+                      bucket = "mine";
+                    }
+                  ] { scoop.buckets = [ "extras" ]; }
+                );
+                refused = failed (
+                  locked [
+                    {
+                      name = "nope";
+                      bucket = "extras";
+                    }
+                  ] { }
+                );
+                unlocked = document (locked [ "tool" ] { scoop.manifests = lib.mkOverride 10 { }; });
+                nativeBuildInputs = [ pkgs.jq ];
+              }
+              ''
+                row() { jq -r --arg id "$2" '.resources[] | select(.type == "winpkgs/scoop" and .id == $id) | .properties | "\(.bucket // "null") \(.version // "null") \(.manifest != null)"' <<<"$1"; }
+                test "$(row "$doc" tool)" = "main 1.2.3 true"
+                test "$(row "$doc" gadget)" = "extras 4.5 true"
+                test "$(row "$doc" nightly-app)" = "main null false"
+                test "$(row "$doc" elsewhere)" = "null null false"
+                test "$(row "$doc" held)" = "null 0.9 false"
+                test "$(row "$doc" other)" = "mine null false"
+                test "$(jq -r '.resources[] | select(.id == "gadget") | .properties.manifest | fromjson | .pre_install' <<<"$doc")" = '. "$bucketsdir\extras\scripts\x.ps1"'
+                case "$refused" in *"extras has no app named nope"*) ;; *) echo "refusal: $refused"; exit 1 ;; esac
+                test "$(row "$unlocked" tool)" = "null null false"
                 echo ok > $out
               '';
 
@@ -1131,6 +1250,9 @@
                   winpkgs.prune.scoopBuckets = false;
                 }
               ]);
+              firefoxVersion =
+                (builtins.fromJSON (builtins.readFile "${scoop-extras}/bucket/firefox.json")).version;
+              neovimVersion = (builtins.fromJSON (builtins.readFile "${scoop-main}/bucket/neovim.json")).version;
             in
             pkgs.runCommand "winpkgs-scoop"
               {
@@ -1155,10 +1277,10 @@
                 # Buckets come before the packages that install from them.
                 test "$(jq -r '[.resources[] | select(.type == "winpkgs/scoopBucket" or .type == "winpkgs/scoop") | .type] | join(",")' <<<"$doc")" = "winpkgs/scoopBucket,winpkgs/scoopBucket,winpkgs/scoop,winpkgs/scoop,winpkgs/scoop"
                 test "$(prop "$doc" firefox bucket)" = extras
-                test "$(prop "$doc" firefox version)" = null
+                test "$(prop "$doc" firefox version)" = "${firefoxVersion}"
                 test "$(prop "$doc" nodejs version)" = 26.15.1
-                test "$(prop "$doc" neovim bucket)" = null
-                test "$(prop "$doc" neovim version)" = null
+                test "$(prop "$doc" neovim bucket)" = main
+                test "$(prop "$doc" neovim version)" = "${neovimVersion}"
                 test "$(ids "$systemDoc" machine)" = 7zip
                 case "$wrongKind" in *'scope `machine` belongs in the system configuration'*) ;; *) echo "refusal: $wrongKind"; exit 1 ;; esac
                 case "$conflict" in *"scoop.packages: nodejs is pinned to conflicting versions: 1.0.0, 2.0.0"*) ;; *) echo "conflict: $conflict"; exit 1 ;; esac

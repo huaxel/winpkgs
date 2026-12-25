@@ -64,6 +64,54 @@ AfterAll {
     }
 }
 
+Describe 'winpkgs/scoop with a locked manifest' {
+    BeforeAll {
+        $script:Locked = [IO.Path]::Combine($env:WINPKGS_SCOOP_ROOT, 'buckets', 'winpkgs', 'bucket', 'lockme.json')
+        function Lock([string]$Version, [string]$Scope = 'user') {
+            $p = Props 'lockme' $Scope $Version 'extras'
+            $p['manifest'] = '{"version":"' + $Version + '","url":"https://x"}'
+            return $p
+        }
+        function SetApp([hashtable]$P) {
+            Invoke-WinPkgsResource -Type 'winpkgs/scoop' -Operation Set -Properties $P -Current (Op Get $P) -Context (New-OwnedContext)
+        }
+    }
+    BeforeEach { Set-Content -LiteralPath $script:Log -Value '' }
+
+    It 'installs from the locked manifest in a bucket of its own' {
+        SetApp (Lock '1.0')
+        Calls | Should -Be 'install winpkgs/lockme@1.0'
+        [IO.File]::ReadAllText($Locked) | Should -Be '{"version":"1.0","url":"https://x"}'
+        Op Test (Lock '1.0') (Op Get (Lock '1.0')) | Should -BeTrue
+    }
+
+    It 'moves to another locked version, older as well as newer' {
+        Op Test (Lock '2.0') (Op Get (Lock '2.0')) | Should -BeFalse
+        SetApp (Lock '2.0')
+        SetApp (Lock '1.0')
+        Calls | Should -Be @('install winpkgs/lockme@2.0', 'install winpkgs/lockme@1.0')
+        [IO.File]::ReadAllText($Locked) | Should -Match '"1.0"'
+    }
+
+    It 'passes --global for the machine' {
+        SetApp (Lock '1.0' 'machine')
+        Calls | Should -Be 'install winpkgs/lockme@1.0 --global'
+    }
+
+    It 'drops the locked manifest when the app goes back to the real bucket' {
+        SetApp (Lock '4.0')
+        SetApp (Props 'lockme' 'user' '5.0' 'extras')
+        Calls | Should -Be @('install winpkgs/lockme@4.0', 'install extras/lockme@5.0')
+        Join-Path $env:WINPKGS_SCOOP_ROOT 'buckets\winpkgs' | Should -Not -Exist
+    }
+
+    It 'takes the manifest, and an emptied bucket, away with the app' {
+        Invoke-WinPkgsResource -Type 'winpkgs/scoop' -Operation Remove -Properties @{ name = 'lockme'; scope = 'user'; prune = $true } -Context (New-OwnedContext @('lockme'))
+        Calls | Should -Be 'uninstall lockme'
+        Join-Path $env:WINPKGS_SCOOP_ROOT 'buckets\winpkgs' | Should -Not -Exist
+    }
+}
+
 Describe 'winpkgs/scoop reads what is installed' {
     It 'reads the version from the manifest and the bucket from the install info' {
         Install-App 'neovim' '0.13.0' 'main'

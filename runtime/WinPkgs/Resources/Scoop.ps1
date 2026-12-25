@@ -2,7 +2,15 @@
     winpkgs/scoop - an application installed through Scoop.
 
     properties: name, bucket (string or null), version (string or null),
-                scope (user | machine)
+                scope (user | machine), manifest (string or null)
+
+    `manifest` is the app's manifest as the configuration's locked bucket has
+    it, and `version` is then its version. It goes into a bucket of winpkgs'
+    own, buckets\winpkgs in the user's root, and Scoop installs from there:
+    that version, URL and hash, whatever the real bucket has moved on to. A
+    plain folder is a bucket to Scoop; `scoop update` skips it, and so leaves
+    the app at the version declared. The file stays while the app does, since
+    Scoop looks there again for an installed app.
 
     Scoop keeps a root per scope: `user` is $env:SCOOP, then `root_path` in
     Scoop's config, then ~\scoop; `machine` (`--global`) is $env:SCOOP_GLOBAL
@@ -47,6 +55,23 @@ function Get-WinPkgsScoopRoot {
         if ($config['root_path']) { return [string]$config['root_path'] }
     }
     return (Join-Path $HOME 'scoop')
+}
+
+function Get-WinPkgsScoopLockedPath {
+    # Where an app's locked manifest goes. Buckets are the user root's, for a
+    # --global install too.
+    param([Parameter(Mandatory)][string]$Name)
+    return Join-Path (Get-WinPkgsScoopRoot -Scope user) "buckets\winpkgs\bucket\$Name.json"
+}
+
+function Remove-WinPkgsScoopLockedFile {
+    param([Parameter(Mandatory)][string]$Name)
+    $locked = Get-WinPkgsScoopLockedPath -Name $Name
+    if (Test-Path -LiteralPath $locked) {
+        Remove-Item -LiteralPath $locked -Force
+        $folder = Split-Path -Parent $locked
+        if (-not (Get-ChildItem -LiteralPath $folder -Force)) { Remove-Item -LiteralPath (Split-Path -Parent $folder) -Recurse -Force }
+    }
 }
 
 function Read-WinPkgsScoopJson {
@@ -171,6 +196,14 @@ function Set-WinPkgsScoopPackage {
     $machine = $Properties['scope'] -eq 'machine'
 
     if (-not $Current['exists'] -or ($version -and $Current['version'] -ine $version)) {
+        if ($Properties['manifest']) {
+            $locked = Get-WinPkgsScoopLockedPath -Name $name
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $locked) | Out-Null
+            [IO.File]::WriteAllText($locked, [string]$Properties['manifest'], (New-Object Text.UTF8Encoding $false))
+            $bucket = 'winpkgs'
+        } else {
+            Remove-WinPkgsScoopLockedFile -Name $name
+        }
         $spec = if ($bucket) { "$bucket/$name" } else { $name }
         if ($version) { $spec = "$spec@$version" }
         $arguments = @('install', $spec)
@@ -203,6 +236,7 @@ function Remove-WinPkgsScoopPackage {
         if ($Properties['scope'] -eq 'machine') { $arguments += '--global' }
         Invoke-WinPkgsScoop -ScoopArguments $arguments | Out-Null
     }
+    Remove-WinPkgsScoopLockedFile -Name $name
     Remove-WinPkgsOwned -Context $Context -Backend 'scoop' -Id $name
 }
 

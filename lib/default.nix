@@ -5,6 +5,7 @@
   nixos-wsl,
   home-manager,
   winget-pkgs,
+  scoopBuckets,
 }:
 let
   # The Windows target, as a nixpkgs cross platform. Evaluation happens on
@@ -95,6 +96,7 @@ let
             nixos-wsl
             home-manager
             winget-pkgs
+            scoopBuckets
             ;
         };
         winpkgsKind = kind;
