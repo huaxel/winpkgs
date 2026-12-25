@@ -1115,6 +1115,7 @@
                     scoop.manifests = lib.mkForce {
                       main = "${fixture}/main";
                       extras = "${fixture}/extras";
+                      versions = "${fixture}/versions";
                     };
                     scoop.packages = packages;
                   }
@@ -1129,6 +1130,7 @@
                     "gadget"
                     "nightly-app"
                     "elsewhere"
+                    "undeclared"
                     {
                       name = "held";
                       version = "0.9";
@@ -1156,7 +1158,9 @@
                 test "$(row "$doc" gadget)" = "extras 4.5 true"
                 test "$(row "$doc" nightly-app)" = "main null false"
                 test "$(row "$doc" elsewhere)" = "null null false"
-                test "$(row "$doc" held)" = "null 0.9 false"
+                # Only in versions, which is locked but not declared.
+                test "$(row "$doc" undeclared)" = "null null false"
+                test "$(row "$doc" held)" = "main 0.9 false"
                 test "$(row "$doc" other)" = "mine null false"
                 test "$(jq -r '.resources[] | select(.id == "gadget") | .properties.manifest | fromjson | .pre_install' <<<"$doc")" = '. "$bucketsdir\extras\scripts\x.ps1"'
                 case "$refused" in *"extras has no app named nope"*) ;; *) echo "refusal: $refused"; exit 1 ;; esac
