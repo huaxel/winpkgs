@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Continue'; $PSNativeCommandUseErrorActionPreference = $false
 New-Item -ItemType Directory -Force results | Out-Null
 $results = (Resolve-Path results).Path; $summary = "$results\summary.txt"
-$script:cli = 'false'; $cfg = 'C:\cfg'; $nix = (Resolve-Path nix-bin/nix.exe).Path; $cli = (Resolve-Path runtime/cli.ps1).Path
+$script:cliEnabled = 'false'; $cfg = 'C:\cfg'; $nix = (Resolve-Path nix-bin/nix.exe).Path; $cli = (Resolve-Path runtime/cli.ps1).Path
 $scoop = "$HOME\scoop"
 function Say([string]$s) { "SUMMARY $s" | Tee-Object $summary -Append | Write-Host }
 function Check([string]$what, [bool]$ok) { Say "$(if ($ok) { 'PASS' } else { 'FAIL' }) $what" }
@@ -29,7 +29,7 @@ function Write-Flake([string]$body) {
       modules = [ ({ pkgs, ... }: {
         winpkgs.name = "$env:USERNAME@ci";
         winpkgs.powershell.ensure = false;
-        winpkgs.cli.enable = $script:cli;
+        winpkgs.cli.enable = $script:cliEnabled;
         $body
       }) ];
     };
@@ -87,7 +87,7 @@ Write-Flake ('winpkgs.backend = "scoop"; ' + $pk + ' scoop.packages = [ { name =
 Check 'pin jq while the locked one is installed' ((Run '9-pin-locked' @('home', 'switch')) -eq 0)
 Check 'jq went from locked to 1.7.1' ((Ver jq) -eq '1.7.1')
 
-$script:cli = 'true'
+$script:cliEnabled = 'true'
 $script:inputs = 'inputs.winpkgs.inputs.scoop-main.url = "github:ScoopInstaller/Main/9f6528bc8e2b4a1e3b50a24d3284463a6fd85b3b";'
 Write-Flake $lockBody
 Check 'an October lock of scoop-main' ((Run '10-old-lock' @('home', 'switch')) -eq 0)
