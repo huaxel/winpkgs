@@ -184,13 +184,14 @@ function Get-WinPkgsWinGetPackageFromCli {
     # --disable-interactivity because a source agreement not yet accepted
     # would otherwise prompt, and the elevated phase has no console to answer
     # with (0x8a150042, "Error reading input in prompt").
-    param([hashtable]$Properties)
+    param([hashtable]$Properties, [string]$Scope)
 
     $arguments = @(
         'list', '--id', [string]$Properties['id'], '--exact'
         '--disable-interactivity', '--accept-source-agreements'
     )
     if ($Properties['source']) { $arguments += @('--source', [string]$Properties['source']) }
+    if ($Scope) { $arguments += @('--scope', $Scope) }
 
     $result = Invoke-WinPkgsExternal -Command (Get-WinPkgsWinGetCommand) -Arguments $arguments
     # 0x8A150014: nothing installed matches. Any other failure is a fault
@@ -527,19 +528,41 @@ function Get-WinPkgsWinGetPackage {
     # throws is worth retrying through the CLI, once, before giving up.
     param([hashtable]$Properties, [hashtable]$Context)
     if ($Context -and $Context['Installers']) { return (Get-WinPkgsOfflinePackage -Properties $Properties -Context $Context) }
+    $current = $null
     if (Test-WinPkgsWinGetModuleWorks) {
-        try { return (Get-WinPkgsWinGetPackageFromModule -Properties $Properties) }
+        try { $current = Get-WinPkgsWinGetPackageFromModule -Properties $Properties }
         catch {
             $null = Test-WinPkgsWinGetUnreachable $_
             Write-Warning "the WinGet client module could not read $($Properties['id']) ($($_.Exception.Message)); asking winget.exe instead"
         }
     }
-    return (Get-WinPkgsWinGetPackageFromCli -Properties $Properties)
+    if ($null -eq $current) { $current = Get-WinPkgsWinGetPackageFromCli -Properties $Properties }
+    # An older install that is the machine's: `winget upgrade --scope user` does
+    # not see it (0x8A150014), and rightly, since updating it takes elevation.
+    # PowerShell from bootstrap.ps1 is one. `list` filters by scope the same way,
+    # so it says beforehand (the module does not tell scopes apart); if it cannot,
+    # the update is tried. A pin still fails, since present is not enough there.
+    if ($Properties['scope'] -eq 'user' -and $current['exists'] -and
+        (Get-WinPkgsWinGetPolicy -Properties $Properties) -ne 'exact' -and
+        -not (Test-WinPkgsWinGetPackage -Properties $Properties -Current $current) -and
+        (Test-WinPkgsWinGetNotUsers -Properties $Properties)) {
+        $current['machineWide'] = $true
+        $newer = if ($current['available']) { $current['available'] } else { $Properties['version'] }
+        Write-Warning "$($Properties['id']) $($current['version']) is installed for all users, so a home configuration leaves it alone; to have $newer, declare it in the system configuration or update it elevated"
+    }
+    return $current
+}
+
+function Test-WinPkgsWinGetNotUsers {
+    # Whether winget says the package is not among this user's own.
+    param([hashtable]$Properties)
+    try { return -not (Get-WinPkgsWinGetPackageFromCli -Properties $Properties -Scope user)['exists'] } catch { return $false }
 }
 
 function Test-WinPkgsWinGetPackage {
     param([hashtable]$Properties, [hashtable]$Current, [hashtable]$Context)
     if (-not $Current['exists']) { return $false }
+    if ($Current['machineWide']) { return $true }
     $have = [string]$Current['version']
     $want = [string]$Properties['version']
     switch (Get-WinPkgsWinGetPolicy -Properties $Properties) {
@@ -619,6 +642,7 @@ function Format-WinPkgsWinGetChange {
     $target = if ($policy -in @('exact', 'minimum')) { $want } else { 'latest' }
     if (-not $Current['exists']) { return "absent -> $target" }
     $have = [string]$Current['version']
+    if ($Current['machineWide']) { return "installed $have, for all users" }
     switch ($policy) {
         'latest' {
             if ($Current['updateAvailable']) { return "$have -> $($Current['available']) (upgrade)" }
