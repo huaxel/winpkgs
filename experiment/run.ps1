@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Continue'; $PSNativeCommandUseErrorActionPreference = $false
 New-Item -ItemType Directory -Force results | Out-Null
 $results = (Resolve-Path results).Path; $summary = "$results\summary.txt"
-$cfg = 'C:\cfg'; $nix = (Resolve-Path nix-bin/nix.exe).Path; $cli = (Resolve-Path runtime/cli.ps1).Path
+$script:cli = 'false'; $cfg = 'C:\cfg'; $nix = (Resolve-Path nix-bin/nix.exe).Path; $cli = (Resolve-Path runtime/cli.ps1).Path
 $scoop = "$HOME\scoop"
 function Say([string]$s) { "SUMMARY $s" | Tee-Object $summary -Append | Write-Host }
 function Check([string]$what, [bool]$ok) { Say "$(if ($ok) { 'PASS' } else { 'FAIL' }) $what" }
@@ -29,7 +29,7 @@ function Write-Flake([string]$body) {
       modules = [ ({ pkgs, ... }: {
         winpkgs.name = "$env:USERNAME@ci";
         winpkgs.powershell.ensure = false;
-        winpkgs.cli.enable = false;
+        winpkgs.cli.enable = $script:cli;
         $body
       }) ];
     };
@@ -87,16 +87,19 @@ Write-Flake ('winpkgs.backend = "scoop"; ' + $pk + ' scoop.packages = [ { name =
 Check 'pin jq while the locked one is installed' ((Run '9-pin-locked' @('home', 'switch')) -eq 0)
 Check 'jq went from locked to 1.7.1' ((Ver jq) -eq '1.7.1')
 
+$script:cli = 'true'
 $script:inputs = 'inputs.winpkgs.inputs.scoop-main.url = "github:ScoopInstaller/Main/9f6528bc8e2b4a1e3b50a24d3284463a6fd85b3b";'
 Write-Flake $lockBody
 Check 'an October lock of scoop-main' ((Run '10-old-lock' @('home', 'switch')) -eq 0)
 Check "ripgrep is October's 15.2.0 ($(Ver ripgrep))" ((Ver ripgrep) -eq '15.2.0')
+$env:Path = "$scoop\shims;$env:Path"
 & pwsh -NoProfile -File "$scoop\apps\scoop\current\bin\scoop.ps1" update *> "$results\11-update.log"
 & pwsh -NoProfile -File "$scoop\apps\scoop\current\bin\scoop.ps1" update --all *>> "$results\11-update.log"
 $real = (Get-Content "$scoop\buckets\main\bucket\ripgrep.json" -Raw | ConvertFrom-Json).version
 Check "scoop update --all leaves ripgrep at the lock ($(Ver ripgrep); the real bucket has $real)" ((Ver ripgrep) -eq '15.2.0' -and $real -ne '15.2.0')
-$null = Run '12-plan' @('home', 'plan'); Check 'plan after scoop update has nothing to do' (Quiet '12-plan')
-$script:inputs = ''
+$null = Run '12-plan' @('home', 'plan'); Check 'scoop update refreshed the buckets' ([bool](Select-String -Path "$results\11-update.log" -Pattern 'Scoop was updated successfully'))
+Check 'plan after scoop update has nothing to do' (Quiet '12-plan')
+$script:inputs = 'inputs.winpkgs.inputs.scoop-main.url = "github:ScoopInstaller/Main/01f07785a92ef880b7d706f962e21c2378e20407";'
 Write-Flake $lockBody
 Check 'move the lock forward' ((Run '13-new-lock' @('home', 'switch')) -eq 0)
 Check "ripgrep followed the lock ($(Ver ripgrep))" ((Ver ripgrep) -eq '16.0.0' -and (Runs rg))
