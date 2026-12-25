@@ -388,3 +388,52 @@ Describe 'winpkgs/file substitutions' {
         Remove-Item Env:\WINPKGS_TEST_PROFILE
     }
 }
+
+Describe 'winpkgs/file: a link in the way is removed, never followed' {
+    BeforeAll {
+        # A junction needs no rights on Windows; elsewhere a symbolic link.
+        $LinkType = if ($IsWindows -or $PSVersionTable.PSVersion.Major -lt 6) { 'Junction' } else { 'SymbolicLink' }
+        function New-Checkout([string]$Name) {
+            $dir = Join-Path $TestDrive "checkouts/$Name"
+            New-Item -ItemType Directory -Force -Path (Join-Path $dir 'lua') | Out-Null
+            Set-Content -LiteralPath (Join-Path $dir 'lua/mine.lua') -Value 'mine' -NoNewline
+            return $dir
+        }
+        function New-Link([string]$Path, [string]$Target) {
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Path) | Out-Null
+            New-Item -ItemType $LinkType -Path $Path -Target $Target | Out-Null
+        }
+    }
+
+    It 'replaces a target that is a link to a directory, and leaves what it pointed to alone' {
+        $checkout = New-Checkout 'replaced'
+        New-Link (Join-Path $env:WINPKGS_TEST_HOME 'linked') $checkout
+        $p = Props '%WINPKGS_TEST_HOME%/linked' 'files/dir'
+        Op Set $p (Op Get $p)
+        Get-Content -LiteralPath (Join-Path $checkout 'lua/mine.lua') -Raw | Should -Be 'mine'
+        $target = Get-Item -LiteralPath (Join-Path $env:WINPKGS_TEST_HOME 'linked') -Force
+        [bool]($target.Attributes -band [IO.FileAttributes]::ReparsePoint) | Should -BeFalse
+        Get-Content -LiteralPath (Join-Path $target.FullName 'a.txt') -Raw | Should -Be 'a'
+    }
+
+    It 'removes a link inside a directory it deletes as a link' {
+        $checkout = New-Checkout 'nested'
+        $dir = Join-Path $env:WINPKGS_TEST_HOME 'holder'
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        Set-Content -LiteralPath (Join-Path $dir 'own.txt') -Value 'x'
+        New-Link (Join-Path $dir 'plugins') $checkout
+        Op Remove (Props '%WINPKGS_TEST_HOME%/holder' $null)
+        Test-Path -LiteralPath $dir | Should -BeFalse
+        Get-Content -LiteralPath (Join-Path $checkout 'lua/mine.lua') -Raw | Should -Be 'mine'
+    }
+
+    It 'deletes a read-only file inside a directory' {
+        $dir = Join-Path $env:WINPKGS_TEST_HOME 'readonly'
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        $file = Join-Path $dir 'store.txt'
+        Set-Content -LiteralPath $file -Value 'x'
+        (Get-Item -LiteralPath $file).Attributes = 'ReadOnly'
+        Op Remove (Props '%WINPKGS_TEST_HOME%/readonly' $null)
+        Test-Path -LiteralPath $dir | Should -BeFalse
+    }
+}

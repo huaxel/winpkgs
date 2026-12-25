@@ -26,7 +26,11 @@ param(
     [Parameter(Mandatory)][string]$Out,
     # Put before every source path: \\wsl.localhost\NixOS when the manifest was
     # evaluated in a distro and is assembled on Windows.
-    [string]$SourceRoot = ''
+    [string]$SourceRoot = '',
+    # The folder a manifest was evaluated into with
+    # `nix eval --store file:///<folder>?compression=none`: sources are unpacked
+    # from the archives there rather than read from a store on disk.
+    [string]$Store
 )
 
 $ErrorActionPreference = 'Stop'
@@ -45,8 +49,81 @@ function Get-Text($Value, [string]$What) {
     return $Value
 }
 
+# --- Nix archives: what a store folder keeps a path as. A sequence of strings,
+# each a 64-bit length, the bytes, and zeros up to a multiple of eight.
+
+function Read-ArchiveBytes([IO.BinaryReader]$Reader) {
+    $length = $Reader.ReadUInt64()
+    if ($length -gt [int]::MaxValue) { throw 'Archive entry too large' }
+    $bytes = $Reader.ReadBytes([int]$length)
+    if ($bytes.Length -ne $length) { throw 'Archive ends early' }
+    $null = $Reader.ReadBytes((8 - $length % 8) % 8)
+    return , $bytes
+}
+
+function Read-ArchiveString([IO.BinaryReader]$Reader) {
+    return [Text.Encoding]::UTF8.GetString((Read-ArchiveBytes $Reader))
+}
+
+function Assert-ArchiveString([IO.BinaryReader]$Reader, [string]$Expected) {
+    $got = Read-ArchiveString $Reader
+    if ($got -cne $Expected) { throw "Malformed archive: expected '$Expected', got '$got'" }
+}
+
+function Expand-ArchiveNode([IO.BinaryReader]$Reader, [string]$Path) {
+    foreach ($t in '(', 'type') { Assert-ArchiveString $Reader $t }
+    $type = Read-ArchiveString $Reader
+    switch -CaseSensitive ($type) {
+        'regular' {
+            $tag = Read-ArchiveString $Reader
+            if ($tag -ceq 'executable') { Assert-ArchiveString $Reader ''; $tag = Read-ArchiveString $Reader }
+            # An empty file may leave its contents out.
+            if ($tag -ceq ')') { [IO.File]::WriteAllBytes($Path, [byte[]]@()); return }
+            if ($tag -cne 'contents') { throw "Malformed archive: '$tag' in a file" }
+            [IO.File]::WriteAllBytes($Path, (Read-ArchiveBytes $Reader))
+            Assert-ArchiveString $Reader ')'
+        }
+        'directory' {
+            $null = [IO.Directory]::CreateDirectory($Path)
+            while (($tag = Read-ArchiveString $Reader) -cne ')') {
+                if ($tag -cne 'entry') { throw "Malformed archive: '$tag' in a directory" }
+                foreach ($t in '(', 'name') { Assert-ArchiveString $Reader $t }
+                $name = Read-ArchiveString $Reader
+                if (-not $name -or $name -in '.', '..' -or $name -match '[\\/:]') { throw "Archive has a file name Windows cannot: '$name'" }
+                Assert-ArchiveString $Reader 'node'
+                Expand-ArchiveNode $Reader ([IO.Path]::Combine($Path, $name))
+                Assert-ArchiveString $Reader ')'
+            }
+        }
+        default { throw "Cannot unpack a $type ($Path)" }
+    }
+}
+
+$script:Unpacked = @{}
+function Expand-StorePath([string]$Source) {
+    # <store>/<hash>-<name>/<rest> -> <rest> in that path, unpacked once. The
+    # store is not spelled out: this file is installed with the runtime, and a
+    # build refuses files that name it.
+    if ($Source -notmatch '^/.+?/([0-9a-z]{32})-[^/]+(/.*)?$') { throw "Not a store path: $Source" }
+    $hash = $Matches[1]; $rest = $Matches[2]
+    if (-not $script:Unpacked.ContainsKey($hash)) {
+        $info = Join-Path $Store "$hash.narinfo"
+        if (-not (Test-Path -LiteralPath $info -PathType Leaf)) { throw "$Source is not in $Store" }
+        $url = @([IO.File]::ReadAllLines($info) | Where-Object { $_ -match '^URL: (nar/[0-9a-z]+\.nar)$' } | ForEach-Object { $_.Substring(5) })
+        if ($url.Count -ne 1) { throw "$info names no uncompressed archive (evaluate with ?compression=none)" }
+        $to = Join-Path $script:Scratch $hash
+        $reader = New-Object IO.BinaryReader ([IO.File]::OpenRead((Join-Path $Store $url[0])))
+        try {
+            Assert-ArchiveString $reader 'nix-archive-1'
+            Expand-ArchiveNode $reader $to
+        } finally { $reader.Dispose() }
+        $script:Unpacked[$hash] = $to
+    }
+    return $script:Unpacked[$hash] + $rest
+}
+
 function Copy-Source([string]$Source, [string]$Destination) {
-    $from = $SourceRoot + $Source
+    $from = if ($Store) { Expand-StorePath $Source } else { $SourceRoot + $Source }
     if (-not (Test-Path -LiteralPath $from)) { throw "Source not found: $from" }
     Copy-Item -LiteralPath $from -Destination $Destination -Recurse -Force
 }
@@ -54,6 +131,11 @@ function Copy-Source([string]$Source, [string]$Destination) {
 $Manifest = (Resolve-Path -LiteralPath $Manifest).ProviderPath
 $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
 if (Test-Path -LiteralPath $Out) { throw "Already exists: $Out" }
+if ($Store) {
+    if ($SourceRoot) { throw 'Give -Store or -SourceRoot, not both' }
+    $Store = (Resolve-Path -LiteralPath $Store).ProviderPath
+}
+$script:Scratch = Join-Path ([IO.Path]::GetTempPath()) ('winpkgs-' + [Guid]::NewGuid().ToString('N'))
 
 $m = [IO.File]::ReadAllText($Manifest) | ConvertFrom-WinPkgsJson
 if ($m['version'] -ne 1) { throw "Unsupported manifest version '$($m['version'])' (this script understands version 1)" }
@@ -67,6 +149,7 @@ if ($needsBuild.Count) {
 $utf8 = New-Object Text.UTF8Encoding $false
 try {
     New-Item -ItemType Directory -Path ([IO.Path]::Combine($Out, 'files')) -Force | Out-Null
+    if ($Store) { New-Item -ItemType Directory -Path $script:Scratch | Out-Null }
     # The document travels as a string so that it is written exactly as Nix
     # serialised it, not as this PowerShell would.
     [IO.File]::WriteAllText([IO.Path]::Combine($Out, 'config.json'), (Get-Text $m['document'] 'The document'), $utf8)
@@ -101,5 +184,7 @@ try {
 } catch {
     if (Test-Path -LiteralPath $Out) { Remove-Item -LiteralPath $Out -Recurse -Force }
     throw
+} finally {
+    if (Test-Path -LiteralPath $script:Scratch) { Remove-Item -LiteralPath $script:Scratch -Recurse -Force }
 }
 Write-Output $Out

@@ -82,7 +82,7 @@ library -- is at **<https://calebstew.art/winpkgs/>**, generated from this flake
 
 Converging a real Windows 11 desktop daily: system and home configurations,
 rollback, generation GC and the `winpkgs` command are all in use. Resources:
-`winpkgs/registry`, `winpkgs/registryKey`, `winpkgs/winget`, `winpkgs/file`,
+`winpkgs/registry`, `winpkgs/registryKey`, `winpkgs/winget`, `winpkgs/scoop`, `winpkgs/scoopBucket`, `winpkgs/file`,
 `winpkgs/path`, `winpkgs/pathOrder`, `winpkgs/environment`, `winpkgs/font`, `winpkgs/service`,
 `winpkgs/scheduledTask`, `winpkgs/task`, `winpkgs/optionalFeature`, `winpkgs/groupMember`, and one each for the
 wallpaper, pointer, power plan, time zone, NTP client and computer name. Modules
@@ -222,6 +222,15 @@ up by name on the machine. A member winpkgs added is removed again when it
 leaves the list; one that was already there is left alone; neither groups nor
 accounts are created. Membership reaches a user's logon token at their next
 sign-in, and the plan says so.
+
+A home configuration never elevates, so the user's groups are declared there and
+applied by the system configuration that lists the home in `winpkgs.homes` (the
+user is the part of `winpkgs.name` before the `@`):
+
+```nix
+# home.nix
+winpkgs.groups = [ "Hyper-V Administrators" "docker-users" ];
+```
 
 The configuration can also carry the machine's NixOS-WSL distro, so one host
 declaration and one command cover both:
