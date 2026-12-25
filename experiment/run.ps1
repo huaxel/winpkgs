@@ -55,26 +55,26 @@ $body = @'
         winpkgs.backend = "scoop";
         programs.git.enable = true;
         programs.btop = { enable = true; settings = { vim_keys = true; update_ms = 1234; }; };
-        home.packages = [ pkgs.nerd-fonts.jetbrains-mono pkgs.inter pkgs.roboto pkgs.lato ];
+        home.packages = [ pkgs.nerd-fonts.jetbrains-mono pkgs.inter pkgs.roboto pkgs.hack-font ];
 '@
 Write-Flake $body
 function Families { Add-Type -AssemblyName System.Drawing; (New-Object System.Drawing.Text.InstalledFontCollection).Families.Name }
 $before = & powershell -NoProfile -Command "Add-Type -AssemblyName System.Drawing; (New-Object System.Drawing.Text.InstalledFontCollection).Families.Name"
-Check 'none of the fonts are there before' (@($before | Where-Object { $_ -match 'JetBrainsMono|^Inter|^Lato' }).Count -eq 0)
+Check 'none of the fonts are there before' (@($before | Where-Object { $_ -match 'JetBrainsMono|^Inter|^Hack' }).Count -eq 0)
 Check 'home switch with fonts, no WSL, no build' ((Run '1-switch' @('home', 'switch')) -eq 0)
 $after = & powershell -NoProfile -Command "Add-Type -AssemblyName System.Drawing; (New-Object System.Drawing.Text.InstalledFontCollection).Families.Name"
 $after | Set-Content "$results\families.txt"
-foreach ($f in 'JetBrainsMono Nerd Font', 'Inter Variable', 'Lato') { Check "Windows lists the font $f" ($after -contains $f) }
+foreach ($f in 'JetBrainsMono Nerd Font', 'Inter Variable', 'Hack') { Check "Windows lists the font $f" ($after -contains $f) }
 $files = @(Get-ChildItem "$env:LOCALAPPDATA\Microsoft\Windows\Fonts" -ErrorAction SilentlyContinue)
 Say "font files: $($files.Count)"
-Check 'every file the packages have: 96 + 3 + 20 + 18' ($files.Count -eq 137)
+Check 'every file the packages have: 96 + 3 + 20 + 4' ($files.Count -eq 123)
 $link = "$scoop\apps\btop\current\btop.conf"
 Check 'btop has our settings beside its program' ((Get-Content $link -Raw -ErrorAction SilentlyContinue) -match 'update_ms = 1234')
 $null = Run '2-plan' @('home', 'plan'); Check 'plan afterwards has nothing to do' (Quiet '2-plan')
-Write-Flake ($body -replace '1234', '4321' -replace ' pkgs.lato', '')
+Write-Flake ($body -replace '1234', '4321' -replace ' pkgs.hack-font', '')
 Check 'change btop, drop a font' ((Run '3-switch' @('home', 'switch')) -eq 0)
 Check 'btop sees the change through the link' ((Get-Content $link -Raw -ErrorAction SilentlyContinue) -match 'update_ms = 4321')
-Check 'Lato is gone, the rest is not' (@(Get-ChildItem "$env:LOCALAPPDATA\Microsoft\Windows\Fonts").Count -eq 119)
+Check 'Hack is gone, the rest is not' (@(Get-ChildItem "$env:LOCALAPPDATA\Microsoft\Windows\Fonts").Count -eq 119)
 
 # The repository's own example, refused until now for its font and gh's settings.
 [IO.File]::WriteAllText("$cfg\flake.nix", "{ inputs.winpkgs.url = `"github:huaxel/winpkgs/$env:WINPKGS_REV`"; outputs = { winpkgs, ... }: { windowsHomeConfigurations.`"$env:USERNAME@ci`" = winpkgs.lib.homeConfiguration { modules = [ `"`${winpkgs}/example/home.nix`" ]; }; }; }")
