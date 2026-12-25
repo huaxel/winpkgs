@@ -53,6 +53,26 @@ winpkgs flake update komorebi-asc   # nix flake <args> in the distro, in the fla
 winpkgs rollback --help        # options for any verb
 ```
 
+### Without WSL (experimental)
+
+Given a native `nix.exe`, the command evaluates on Windows and involves no
+distro:
+
+```powershell
+winpkgs home plan -Nix C:\nix\nix.exe      # once; or set winpkgs.cli.nix
+```
+
+Nix has no Windows release yet: the binary is cross-built from its master
+branch (`nix build github:NixOS/nix#nix-cli-x86_64-w64-mingw32`, on Linux).
+Nothing can be built this way, so a configuration with fonts, files a
+derivation generates (`programs.gh`, most `settings` options), or a WSL distro
+is refused, naming what needs the build.
+
+The very first run has no `winpkgs` command yet; `runtime\cli.ps1` in a
+checkout of winpkgs is the same thing.
+
+### With WSL
+
 `plan`, `apply`, `switch` and `build` translate the flake path with `wslpath`
 inside the distro and run `nix run <flake>#…toplevel -- <verb>` there.
 `generations`, `rollback` and `gc` run locally, without WSL at all, so a wedged

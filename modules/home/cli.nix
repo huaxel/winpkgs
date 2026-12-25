@@ -60,6 +60,19 @@ in
       default = "NixOS";
       description = "The WSL distribution the `winpkgs` command evaluates and builds in.";
     };
+
+    nix = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      example = ''%LOCALAPPDATA%\Programs\nix\nix.exe'';
+      description = ''
+        Experimental: a native Windows `nix.exe` for the `winpkgs` command to
+        evaluate with, instead of the WSL distribution. `%VAR%` references are
+        expanded on use. The closure is then assembled without building, so a
+        configuration with fonts, files a derivation generates, or a WSL distro
+        is refused, naming them. `null` evaluates and builds in `distro`.
+      '';
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -81,6 +94,7 @@ in
         system = cfg.systemName;
         home = config.winpkgs.name;
         distro = cfg.distro;
+        inherit (cfg) nix;
       };
     };
 

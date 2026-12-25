@@ -132,4 +132,17 @@ Describe 'winpkgs CLI: kinds, verbs and forwarding' -Skip:(-not $PwshOnPath) {
         $r = Invoke-Cli @('flake', '--help', '-Flake', 'C:\definitely\not\here')
         $r.Output | Should -Match '^winpkgs: Flake path does not exist'
     }
+
+    # Evaluating with a real nix.exe takes one; these are the refusals before it.
+    It 'a native Nix: shown by config, and missing, UNC flake and wsl are refused' {
+        (Invoke-Cli @('config')).Output | Should -Match 'Nix\s*:\s*\(in the distro\)'
+        (Invoke-Cli @('config', '-Nix', 'C:\n\nix.exe')).Output | Should -Match 'Nix\s*:\s*C:\\n\\nix\.exe'
+        $flake = (Get-Item -LiteralPath $TestDrive).FullName
+        $r = Invoke-Cli @('home', 'plan', '-Nix', 'C:\no\nix.exe', '-Flake', $flake)
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -Match '^winpkgs: No nix\.exe at C:\\no\\nix\.exe'
+        $r = Invoke-Cli @('system', 'wsl', '-Nix', 'C:\no\nix.exe', '-Flake', $flake)
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -Match 'has to be built in WSL'
+    }
 }
