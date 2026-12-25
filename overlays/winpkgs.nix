@@ -9,6 +9,8 @@
   final,
   # The annotation helpers default.nix applies to nixpkgs' own packages.
   normalise,
+  normaliseScoop,
+  scoopShims,
   programsOf,
   withPrograms,
   markFont,
@@ -17,6 +19,7 @@
   exeName,
   # The tables, for a consumer that wants to read them.
   mappings,
+  scoopMappings,
   fontNames,
   portables,
 }:
@@ -27,6 +30,12 @@
     for a package with no Windows build.
   */
   wingetMappings = mappings;
+
+  /**
+    The nixpkgs attribute to Scoop app table, `overlays/scoop.nix`, as it is in
+    the source: an app of the `main` bucket, or `{ name; bucket; }`.
+  */
+  scoopMappings = scoopMappings;
 
   /**
     The nixpkgs attributes marked as fonts, `overlays/fonts.nix`. Every member
@@ -150,6 +159,106 @@
           mkdir -p $out
         ''
     );
+
+  /**
+    An app Scoop has and nixpkgs does not, the way `fromWinget` is for winget:
+    a stub to put in `home.packages`, installed through Scoop whatever
+    `winpkgs.backend` says. Its bucket is added if it is one of Scoop's known
+    ones; declare any other in `scoop.buckets`, with its `source`.
+
+    # Inputs
+
+    `spec`
+    : The app's name in the `main` bucket, `"bucket/app"`, or
+      `{ name; bucket; mainProgram; }`.
+
+    # Example
+
+    ```nix
+    home.packages = [
+      (pkgs.winpkgs.fromScoop "extras/sysinternals")
+    ];
+    ```
+
+    # Type
+
+    ```
+    fromScoop :: (String | AttrSet) -> Derivation
+    ```
+  */
+  fromScoop =
+    spec:
+    let
+      scoop = normaliseScoop spec;
+    in
+    withPrograms
+      {
+        programDir = scoopShims;
+        mainProgram = if builtins.isAttrs spec then spec.mainProgram or null else null;
+      }
+      (
+        final.buildPackages.runCommandLocal "scoop-${lib.strings.sanitizeDerivationName scoop.name}"
+          { passthru = { inherit scoop; }; }
+          ''
+            mkdir -p $out
+          ''
+      );
+
+  /**
+    This package through Scoop, whatever `winpkgs.backend` says. `getExe` of
+    the result is its shim, `%USERPROFILE%\scoop\shims\<program>.exe`, where
+    `getExe` of the package itself is where winget puts it.
+
+    # Inputs
+
+    `pkg`
+    : A package in `overlays/scoop.nix`.
+
+    # Example
+
+    ```nix
+    home.packages = [ (pkgs.winpkgs.viaScoop pkgs.neovim) ];
+    ```
+
+    # Type
+
+    ```
+    viaScoop :: Derivation -> Derivation
+    ```
+  */
+  viaScoop =
+    pkg:
+    if pkg ? scoop then
+      removeAttrs pkg [ "winget" ] // { programDir = scoopShims; }
+    else
+      throw "winpkgs.viaScoop: no Scoop mapping for ${label pkg}. Add it to winpkgs' overlays/scoop.nix, or use `pkgs.winpkgs.fromScoop \"bucket/app\"`.";
+
+  /**
+    This package through winget, whatever `winpkgs.backend` says.
+
+    # Inputs
+
+    `pkg`
+    : A package in `overlays/winget.nix`.
+
+    # Example
+
+    ```nix
+    home.packages = [ (pkgs.winpkgs.viaWinget pkgs.firefox) ];
+    ```
+
+    # Type
+
+    ```
+    viaWinget :: Derivation -> Derivation
+    ```
+  */
+  viaWinget =
+    pkg:
+    if (pkg.winget or null) != null then
+      removeAttrs pkg [ "scoop" ]
+    else
+      throw "winpkgs.viaWinget: no winget mapping for ${label pkg}. Add it to winpkgs' overlays/winget.nix, or use `pkgs.winpkgs.fromWinget \"Publisher.Id\"`.";
 
   /**
     The package's main program as a Windows path -- `lib.getExe` for a machine

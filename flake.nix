@@ -967,6 +967,84 @@
                 echo ok > $out
               '';
 
+          # winpkgs.backend: the same home.packages through winget or Scoop, what
+          # only one of them has through that one, a single package's own choice,
+          # the buckets that takes, git ahead of them, and getExe of each.
+          scoop-backend =
+            let
+              with' =
+                backend:
+                home [
+                  (
+                    { pkgs, ... }:
+                    {
+                      winpkgs.name = "b@b";
+                      winpkgs.backend = backend;
+                      winpkgs.cli.enable = false;
+                      winpkgs.powershell.ensure = false;
+                      programs.git.enable = true;
+                      home.packages = [
+                        pkgs.ripgrep
+                        pkgs.alacritty
+                        pkgs.steam
+                        pkgs.yq-go
+                        (pkgs.winpkgs.viaWinget pkgs.fd)
+                        (pkgs.winpkgs.viaScoop pkgs.bat)
+                        (pkgs.winpkgs.fromScoop "extras/posh-git")
+                      ];
+                    }
+                  )
+                ];
+              viaScoop = with' "scoop";
+              viaWinget = with' "winget";
+              p = viaScoop._module.args.pkgs;
+              machine = e: lib.concatMapStringsSep "," (m: m.id) e.config.winpkgs.machinePackages;
+            in
+            pkgs.runCommand "winpkgs-scoop-backend"
+              {
+                scoopDoc = document viaScoop;
+                wingetDoc = document viaWinget;
+                scoopMachine = machine viaScoop;
+                wingetMachine = machine viaWinget;
+                systemDoc = document (sys [
+                  (
+                    { pkgs, ... }:
+                    {
+                      winpkgs.name = "b";
+                      winpkgs.backend = "scoop";
+                      environment.systemPackages = [ pkgs._7zz ];
+                    }
+                  )
+                ]);
+                exes = lib.concatStringsSep "|" [
+                  (p.winpkgs.getExe p.neovim)
+                  (p.winpkgs.getExe (p.winpkgs.viaScoop p.neovim))
+                  (p.winpkgs.getExe p.yq-go)
+                ];
+                missing = lib.concatStringsSep " " (
+                  lib.filter (n: !(pkgs ? ${n})) (lib.attrNames (import ./overlays/scoop.nix))
+                );
+                nativeBuildInputs = [ pkgs.jq ];
+              }
+              ''
+                ids() { jq -r --arg t "winpkgs/$2" '[.resources[] | select(.type == $t) | .id] | sort | join(",")' <<<"$1"; }
+                test "$(ids "$scoopDoc" scoop)" = alacritty,bat,git,posh-git,ripgrep,yq
+                test "$(ids "$scoopDoc" scoopBucket)" = extras
+                test "$(ids "$scoopDoc" winget)" = sharkdp.fd
+                test "$scoopMachine" = Valve.Steam
+                test "$(jq -r '[.resources[] | select(.type | startswith("winpkgs/scoop")) | .id] | .[0:2] | join(",")' <<<"$scoopDoc")" = git,extras
+                test "$(jq -r '.resources[] | select(.id == "ripgrep") | .properties | "\(.bucket) \(.scope)"' <<<"$scoopDoc")" = "main user"
+
+                test "$(ids "$wingetDoc" scoop)" = bat,posh-git,yq
+                test "$(ids "$wingetDoc" winget)" = BurntSushi.ripgrep.MSVC,sharkdp.fd
+                test "$wingetMachine" = Alacritty.Alacritty,Valve.Steam,Git.Git
+
+                test "$(jq -r '.resources[] | select(.type == "winpkgs/scoop") | "\(.id) \(.properties.scope)"' <<<"$systemDoc")" = "7zip machine"
+                test "$exes" = '%ProgramFiles%\Neovim\bin\nvim.exe|%USERPROFILE%\scoop\shims\nvim.exe|%USERPROFILE%\scoop\shims\yq.exe' || { echo "$exes"; exit 1; }
+                test -z "$missing" || { echo "scoop.nix names missing from nixpkgs: $missing"; exit 1; }
+                echo ok > $out
+              '';
+
           # scoop.packages: each entry becomes a winpkgs/scoop resource with
           # its name, optional bucket, optional exact version pin, and the
           # scope of the configuration. The other scope is refused by name,

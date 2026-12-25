@@ -61,6 +61,23 @@ packages come from a pinned nixpkgs: `nix flake update winget-pkgs` moves them,
 and a package that names no version gets the latest the pin knows, as a floor
 that a newer self-updated install still satisfies.
 
+Scoop can take winget's place. The same `home.packages` then installs in the
+user's own directory, without elevation:
+
+```nix
+winpkgs.backend = "scoop";                     # Scoop where it has the package, winget where not
+home.packages = [
+  pkgs.ripgrep
+  (pkgs.winpkgs.viaWinget pkgs.firefox)        # one package's own choice; or viaScoop
+  (pkgs.winpkgs.fromScoop "extras/posh-git")   # not in nixpkgs, or not in the table (overlays/scoop.nix)
+];
+scoop.packages = [ { name = "jq"; version = "1.7.1"; } ];   # an exact version
+```
+
+Known buckets are added as packages need them. Scoop has to be installed
+already, and has no pinned manifests here: a package without a version gets
+Scoop's latest when first installed, and is not updated after that.
+
 Options like those are sugar over `windows.registry`, and they are tri-state:
 each defaults to `null`, meaning *leave whatever is there alone*. Turning a
 module on never rewrites a setting you did not name. Where the sugar is wrong,

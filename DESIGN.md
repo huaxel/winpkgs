@@ -1050,4 +1050,4 @@ per-scope directories on first use.
 | **3b** | Done: home configurations evaluate home-manager's modules; files, variables, PATH and packages translate. A command-running step exists (`winpkgs.activation`); `onChange` and `home.activation` stay unmapped, being POSIX shell. |
 | 4 | `autounattend.xml` generation from the same module tree — layer zero of a clean install. Done: `system.build.installer`. Offline media (#44), done: installer manifests are read in pure Nix, the media carries the installers (`winpkgs.installer.offline`, above), and setup installs from them without winget, so nothing is fetched at first logon. |
 | 4b | Done: package versions from a pinned `winget-pkgs` input, nixpkgs semantics, a floor at apply time (above). |
-| 5 | Evaluate DSC v3 as an execution engine; scoop as a second package backend. |
+| 5 | Evaluate DSC v3 as an execution engine; scoop as a second package backend (done: `winpkgs.backend`). |

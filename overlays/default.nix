@@ -7,6 +7,8 @@
 #  - provides `pkgs.winpkgs.fromWinget "Publisher.Id"` for software that is on
 #    winget but not in nixpkgs, as a stub derivation carrying the same
 #    annotation;
+#  - annotates them with `scoop = { name; bucket; }` likewise (scoop.nix), for
+#    `winpkgs.backend = "scoop"`, with `pkgs.winpkgs.fromScoop` beside it;
 #  - marks font packages with `isFont = true` (fonts.nix, and every member of
 #    `nerd-fonts`), so that `home.packages = [ pkgs.nerd-fonts.jetbrains-mono ]`
 #    installs the font's files rather than looking for an installer. Those
@@ -26,6 +28,7 @@ final: prev:
 let
   inherit (prev) lib;
   mappings = import ./winget.nix;
+  scoopMappings = import ./scoop.nix;
   fontNames = import ./fonts.nix;
 
   markFont = pkg: pkg // { isFont = true; };
@@ -109,9 +112,49 @@ let
     _name: entry: pkg:
     withPrograms (programsOf entry) (pkg // { winget = normalise entry; });
 
+  # A scoop.nix entry or a fromScoop argument: an app in `main`, "bucket/app",
+  # or { name; bucket; }.
+  normaliseScoop =
+    entry:
+    if builtins.isAttrs entry then
+      {
+        inherit (entry) name;
+        bucket = entry.bucket or "main";
+      }
+    else
+      let
+        parts = lib.splitString "/" entry;
+      in
+      if lib.length parts == 2 then
+        {
+          bucket = lib.head parts;
+          name = lib.last parts;
+        }
+      else
+        {
+          bucket = "main";
+          name = entry;
+        };
+
+  # Where Scoop puts a user's programs, all of them: a shim per program.
+  scoopShims = "%USERPROFILE%\\scoop\\shims";
+  annotateScoop =
+    entry: pkg:
+    # Only in Scoop, so that is where its programs are. Where winget has it too
+    # the winget entry's `programDir` stands; `viaScoop` replaces it.
+    lib.optionalAttrs (!(pkg ? winget)) { programDir = scoopShims; }
+    // pkg
+    // {
+      scoop = normaliseScoop entry;
+    };
+
   # Only names this nixpkgs actually has; the `packages` check pins the pinned
   # nixpkgs to the full table, a consumer's nixpkgs may differ.
   present = lib.filterAttrs (name: _: prev ? ${name}) mappings;
+  wingetAnnotated = lib.mapAttrs (name: entry: annotate name entry prev.${name}) present;
+  scoopAnnotated = lib.mapAttrs (
+    name: entry: annotateScoop entry (wingetAnnotated.${name} or prev.${name})
+  ) (lib.filterAttrs (name: _: prev ? ${name}) scoopMappings);
 
   # A program's file name in its programDir. A name that already carries an
   # extension Windows runs is left alone, so that "Flow.Launcher" becomes
@@ -126,7 +169,8 @@ let
     name: if lib.any (ext: lib.hasSuffix ext (lib.toLower name)) runnable then name else "${name}.exe";
   label = pkg: pkg.pname or pkg.name or "<unnamed package>";
 in
-lib.mapAttrs (name: entry: annotate name entry prev.${name}) present
+wingetAnnotated
+// scoopAnnotated
 // lib.genAttrs presentFonts (name: markFont prev.${name})
 // lib.optionalAttrs (prev ? nerd-fonts) {
   nerd-fonts = lib.mapAttrs (_: p: if lib.isDerivation p then markFont p else p) prev.nerd-fonts;
@@ -150,6 +194,9 @@ lib.mapAttrs (name: entry: annotate name entry prev.${name}) present
         lib
         final
         normalise
+        normaliseScoop
+        scoopShims
+        scoopMappings
         programsOf
         withPrograms
         markFont
