@@ -62,14 +62,26 @@ data -- the document, each file's text or source path, the strings no file may
 contain -- and `runtime/assemble.ps1` puts it together with PowerShell alone.
 The `manifest` check holds the two to the same bytes.
 
-It is an experiment towards evaluating with a native Windows Nix, whose builder
-cannot yet run what nixpkgs asks of it. It has not been run with one. Evaluated
-in WSL it already works as far as it goes: sources are then read through
-`-SourceRoot \\wsl.localhost\<distro>`. Fonts, files a derivation generates
-(home-manager's `programs.gh`, most `settings` options) and the WSL distro
-still need a build; the manifest lists them under `needsBuild` and assembly
-refuses, since a closure missing files would have prune delete them. The
-`winpkgs` command does not use any of this.
+This is how a configuration can be evaluated on Windows itself. A native
+`nix.exe` (Nix master of December 2026, cross-built with MinGW) evaluates both
+examples to the very manifests Linux gives, and `plan` runs on what is
+assembled from them. Its own store cannot be used: mounting a flake input under
+`C:\ProgramData\nix\store` crashes it. A plain folder as the store can, and
+the sources are then unpacked from the archives Nix leaves there:
+
+```
+nix eval --store "file:///C:/tmp/store?compression=none" --json <...>.manifest
+assemble.ps1 -Manifest m.json -Out closure -Store C:\tmp\store
+```
+
+For a manifest evaluated in WSL, `-SourceRoot \\wsl.localhost\<distro>` reads
+the sources from the distro instead.
+
+It remains an experiment, and the `winpkgs` command does not use it. Fonts,
+files a derivation generates (home-manager's `programs.gh`, most `settings`
+options) and the WSL distro still need a build; the manifest lists them under
+`needsBuild` and assembly refuses, since a closure missing files would have
+prune delete them.
 
 ### The WSL distro is part of the machine
 

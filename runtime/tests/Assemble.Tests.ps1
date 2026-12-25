@@ -7,6 +7,26 @@ BeforeAll {
     New-Item -ItemType Directory -Path $Runtime | Out-Null
     Set-Content -LiteralPath (Join-Path $Runtime 'winpkgs.ps1') -Value 'stub'
 
+    # A store folder holding one path, whose archive is these strings.
+    function Write-Store([object[]]$Strings) {
+        $store = Join-Path $TestDrive ([Guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path (Join-Path $store 'nar') -Force | Out-Null
+        $stream = New-Object IO.MemoryStream
+        $writer = New-Object IO.BinaryWriter $stream
+        foreach ($s in $Strings) {
+            [byte[]]$bytes = @()
+            if ($s -is [byte[]]) { $bytes = $s } elseif ($s) { $bytes = [Text.Encoding]::UTF8.GetBytes($s) }
+            $writer.Write([uint64]$bytes.Length); $writer.Write($bytes, 0, $bytes.Length)
+            for ($i = $bytes.Length; $i % 8; $i++) { $writer.Write([byte]0) }
+        }
+        [IO.File]::WriteAllBytes([IO.Path]::Combine($store, 'nar', 'x.nar'), $stream.ToArray())
+        Set-Content -LiteralPath (Join-Path $store "$Hash.narinfo") -Value "StorePath: /nix/store/$Hash-src", 'URL: nar/x.nar'
+        return $store
+    }
+    $script:Hash = 'l809cqj6r06vdhj744pszlzlf1jki7gv'
+    function Get-Entry([string]$Name, [object[]]$Node) { @('entry', '(', 'name', $Name, 'node') + $Node + @(')') }
+    $script:FileNode = @('(', 'type', 'regular', 'contents', 'hello', ')')
+
     function Write-Manifest([hashtable]$With = @{}) {
         $m = @{ version = 1; document = '{"version":2}'; runtime = $Runtime; files = @(); forbidden = @(); needsBuild = @() }
         foreach ($k in $With.Keys) { $m[$k] = $With[$k] }
@@ -34,6 +54,33 @@ Describe 'assemble.ps1' {
         $m = Write-Manifest @{ runtime = "${sep}src-runtime"; files = @(@{ name = '0-s'; target = 's'; source = "${sep}s.txt" }) }
         & $Assemble -Manifest $m -Out $Out -SourceRoot (Get-Item -LiteralPath $TestDrive).FullName
         [IO.Path]::Combine($Out, 'files', '0-s') | Should -Exist
+    }
+
+    It 'unpacks sources from a store folder: binary, empty, executable and nested files' {
+        $store = Write-Store (@('nix-archive-1', '(', 'type', 'directory') +
+            (Get-Entry 'bin' @('(', 'type', 'regular', 'contents', [byte[]](0, 255, 13, 10, 26), ')')) +
+            (Get-Entry 'empty' @('(', 'type', 'regular', ')')) +
+            (Get-Entry 'run' (@('(', 'type', 'directory') + (Get-Entry 'x.ps1' @('(', 'type', 'regular', 'executable', '', 'contents', 'hello', ')')) + @(')'))) +
+            @(')'))
+        $m = Write-Manifest @{ runtime = "/nix/store/$Hash-src/run"; files = @(@{ name = '0-all'; target = 't'; source = "/nix/store/$Hash-src" }) }
+        & $Assemble -Manifest $m -Out $Out -Store $store
+        $all = [IO.Path]::Combine($Out, 'files', '0-all')
+        ([IO.File]::ReadAllBytes((Join-Path $all 'bin')) -join ',') | Should -Be '0,255,13,10,26'
+        (Get-Item -LiteralPath (Join-Path $all 'empty')).Length | Should -Be 0
+        [IO.File]::ReadAllText([IO.Path]::Combine($Out, 'runtime', 'x.ps1')) | Should -Be 'hello'
+    }
+
+    It 'refuses an archive entry named <_>' -ForEach '..', '..\x', '../x', 'C:x' {
+        $store = Write-Store (@('nix-archive-1', '(', 'type', 'directory') + (Get-Entry $_ $FileNode) + @(')'))
+        { & $Assemble -Manifest (Write-Manifest @{ runtime = "/nix/store/$Hash-src" }) -Out $Out -Store $store } | Should -Throw '*file name Windows cannot*'
+        $Out | Should -Not -Exist
+    }
+
+    It 'refuses a truncated archive, and a source the store lacks' {
+        $store = Write-Store 'nix-archive-1', '(', 'type', 'directory'
+        { & $Assemble -Manifest (Write-Manifest @{ runtime = "/nix/store/$Hash-src" }) -Out $Out -Store $store } | Should -Throw
+        { & $Assemble -Manifest (Write-Manifest @{ runtime = "/nix/store/$('a' * 32)-src" }) -Out $Out -Store $store } | Should -Throw '*is not in*'
+        $Out | Should -Not -Exist
     }
 
     It 'refuses what needs a build, by name, and creates nothing' {
