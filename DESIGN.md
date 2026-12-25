@@ -54,6 +54,23 @@ runtime that consumes it are one contract. The closure carries its own runtime
 so schema/runtime skew is impossible — the same reason a NixOS system
 derivation bundles its own `activate` script.
 
+### A closure without a build
+
+Evaluating a configuration needs no build; making its closure does, and that
+build is a POSIX shell copying files. `system.build.manifest` is the closure as
+data -- the document, each file's text or source path, the strings no file may
+contain -- and `runtime/assemble.ps1` puts it together with PowerShell alone.
+The `manifest` check holds the two to the same bytes.
+
+It is an experiment towards evaluating with a native Windows Nix, whose builder
+cannot yet run what nixpkgs asks of it. It has not been run with one. Evaluated
+in WSL it already works as far as it goes: sources are then read through
+`-SourceRoot \\wsl.localhost\<distro>`. Fonts, files a derivation generates
+(home-manager's `programs.gh`, most `settings` options) and the WSL distro
+still need a build; the manifest lists them under `needsBuild` and assembly
+refuses, since a closure missing files would have prune delete them. The
+`winpkgs` command does not use any of this.
+
 ### The WSL distro is part of the machine
 
 `wsl.enable` makes the Windows configuration also carry the NixOS

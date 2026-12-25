@@ -170,6 +170,76 @@
                 echo ok > $out
               '';
 
+          # The manifest assembled by PowerShell is the closure the build makes:
+          # the same document, files and runtime, byte for byte. What needs a
+          # build is named and refused, and so is a file naming the store.
+          manifest =
+            let
+              base = {
+                winpkgs.name = "m@m";
+                home.file."quotes.txt".text = "it's \"\${x}\" \\ café $(y)\n\n";
+                home.file."no-newline".text = "end";
+                windows.files."%APPDATA%/plain.nix".source = ./example/home.nix;
+                windows.files."%APPDATA%/whole".source = ./example/tree;
+                windows.files."%APPDATA%/each" = {
+                  source = ./example/tree;
+                  recursive = true;
+                };
+              };
+              plain = (home [ base ]).config.system.build;
+              leaking =
+                (home [
+                  base
+                  { home.file."leak".text = "x ${builtins.storeDir}/y"; }
+                ]).config.system.build;
+              # A derivation with a `text` that is not what it produces.
+              built =
+                (home [
+                  base
+                  (
+                    { pkgs, ... }:
+                    {
+                      home.packages = [ pkgs.nerd-fonts.jetbrains-mono ];
+                      home.file."built".source = pkgs.buildPackages.runCommand "b" { text = "no"; } "echo yes > $out";
+                    }
+                  )
+                ]).config.system.build;
+            in
+            pkgs.runCommand "winpkgs-manifest"
+              {
+                manifest = builtins.toJSON plain.manifest;
+                leaking = builtins.toJSON leaking.manifest;
+                built = builtins.toJSON built.manifest;
+                passAsFile = [
+                  "manifest"
+                  "leaking"
+                  "built"
+                ];
+                nativeBuildInputs = [
+                  pkgs.jq
+                  pkgs.powershell
+                ];
+              }
+              ''
+                export HOME=$TMPDIR POWERSHELL_TELEMETRY_OPTOUT=1
+                assemble() { pwsh -NoProfile -File ${self}/runtime/assemble.ps1 -Manifest "$1" -Out "$2"; }
+
+                assemble "$manifestPath" "$TMPDIR/closure"
+                diff -r ${plain.toplevel}/files "$TMPDIR/closure/files"
+                diff -r ${plain.toplevel}/runtime "$TMPDIR/closure/runtime"
+                diff <(jq -S . ${plain.toplevel}/config.json) <(jq -S . "$TMPDIR/closure/config.json")
+
+                refused() {
+                  if assemble "$1" "$TMPDIR/refused" > log 2>&1; then echo "assembled, but should not have: $2"; exit 1; fi
+                  grep -qF -- "$2" log || { cat log; exit 1; }
+                  test ! -e "$TMPDIR/refused"
+                }
+                refused "$leakingPath" '%USERPROFILE%/leak'
+                refused "$builtPath" 'file %USERPROFILE%/built'
+                refused "$builtPath" 'font nerd-fonts-jetbrains-mono'
+                echo ok > $out
+              '';
+
           # Services are applied after everything else, whatever order their
           # modules merged in: a service restarted for a new binary must find
           # it already written.

@@ -1,0 +1,105 @@
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+    Assemble a closure from an evaluated manifest, without building anything.
+
+.DESCRIPTION
+    `nix build` of a configuration's toplevel copies files into place with a
+    POSIX shell, which a Nix running natively on Windows does not have. This
+    does the same from `config.system.build.manifest`, which takes evaluation
+    alone:
+
+      nix eval --json <flake>#<configuration>.config.system.build.manifest > m.json
+      assemble.ps1 -Manifest m.json -Out closure
+      closure\runtime\winpkgs.ps1 plan -Config closure\config.json
+
+    What only a build can produce (a font package, a file a derivation
+    generates, the WSL distro) is listed in the manifest, and refused here by
+    name: a closure is assembled whole or not at all.
+
+    Only the module's JSON reader is used, so this runs wherever PowerShell does.
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$Manifest,
+    # The closure to create. Must not exist.
+    [Parameter(Mandatory)][string]$Out,
+    # Put before every source path: \\wsl.localhost\NixOS when the manifest was
+    # evaluated in a distro and is assembled on Windows.
+    [string]$SourceRoot = ''
+)
+
+$ErrorActionPreference = 'Stop'
+. ([IO.Path]::Combine($PSScriptRoot, 'WinPkgs', 'Private', 'Json.ps1'))
+
+function Get-EntryPath([string]$Name) {
+    # A single name under files: nothing in a manifest may write elsewhere.
+    if (-not $Name -or $Name -in '.', '..' -or $Name -match '[\\/:]') { throw "Invalid file name in manifest: '$Name'" }
+    return [IO.Path]::Combine($Out, 'files', $Name)
+}
+
+function Get-Text($Value, [string]$What) {
+    # pwsh's JSON reader turns a string that is exactly an ISO date into a
+    # DateTime. Its spelling is lost by then, so refuse rather than guess.
+    if ($Value -isnot [string]) { throw "$What was not read back as text (got $($Value.GetType().Name))" }
+    return $Value
+}
+
+function Copy-Source([string]$Source, [string]$Destination) {
+    $from = $SourceRoot + $Source
+    if (-not (Test-Path -LiteralPath $from)) { throw "Source not found: $from" }
+    Copy-Item -LiteralPath $from -Destination $Destination -Recurse -Force
+}
+
+$Manifest = (Resolve-Path -LiteralPath $Manifest).ProviderPath
+$Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
+if (Test-Path -LiteralPath $Out) { throw "Already exists: $Out" }
+
+$m = [IO.File]::ReadAllText($Manifest) | ConvertFrom-WinPkgsJson
+if ($m['version'] -ne 1) { throw "Unsupported manifest version '$($m['version'])' (this script understands version 1)" }
+
+$needsBuild = @($m['needsBuild'])
+if ($needsBuild.Count) {
+    throw ("This configuration needs a build and cannot be assembled from evaluation alone:`n" +
+        (($needsBuild | ForEach-Object { "  $_" }) -join "`n"))
+}
+
+$utf8 = New-Object Text.UTF8Encoding $false
+try {
+    New-Item -ItemType Directory -Path ([IO.Path]::Combine($Out, 'files')) -Force | Out-Null
+    # The document travels as a string so that it is written exactly as Nix
+    # serialised it, not as this PowerShell would.
+    [IO.File]::WriteAllText([IO.Path]::Combine($Out, 'config.json'), (Get-Text $m['document'] 'The document'), $utf8)
+    Copy-Source -Source $m['runtime'] -Destination ([IO.Path]::Combine($Out, 'runtime'))
+
+    foreach ($f in @($m['files'])) {
+        $path = Get-EntryPath $f['name']
+        if ($f.ContainsKey('text')) {
+            [IO.File]::WriteAllText($path, (Get-Text $f['text'] $f['target']), $utf8)
+        } else {
+            Copy-Source -Source $f['source'] -Destination $path
+        }
+    }
+
+    # The build's own refusal: a file naming something that is not on the
+    # machine. Text files only, as `grep -I` has it; compared byte for byte.
+    $latin1 = [Text.Encoding]::GetEncoding(28591)
+    $problems = @()
+    foreach ($rule in @($m['forbidden'])) {
+        $needle = $latin1.GetString($utf8.GetBytes([string]$rule['needle']))
+        $bad = @(foreach ($f in @($m['files'])) {
+            $path = Get-EntryPath $f['name']
+            $items = if (Test-Path -LiteralPath $path -PathType Container) { @(Get-ChildItem -LiteralPath $path -Recurse -File -Force) } else { @(Get-Item -LiteralPath $path -Force) }
+            foreach ($item in $items) {
+                $content = $latin1.GetString([IO.File]::ReadAllBytes($item.FullName))
+                if ($content.IndexOf([char]0) -lt 0 -and $content.IndexOf($needle, [StringComparison]::Ordinal) -ge 0) { $f['target']; break }
+            }
+        })
+        if ($bad.Count) { $problems += "These files reference $($rule['why']):`n" + (($bad | ForEach-Object { "  $_" }) -join "`n") + "`n$($rule['hint'])" }
+    }
+    if ($problems.Count) { throw ($problems -join "`n") }
+} catch {
+    if (Test-Path -LiteralPath $Out) { Remove-Item -LiteralPath $Out -Recurse -Force }
+    throw
+}
+Write-Output $Out

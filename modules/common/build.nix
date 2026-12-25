@@ -121,9 +121,48 @@ let
   # Only a system configuration has a distro.
   wslToplevel =
     if (config.wsl.enable or false) then config.system.build.wsl.config.system.build.toplevel else null;
+
+  # What a source is without building it. A `writeText` derivation says its
+  # text; a path is there once evaluated; anything else has to be built.
+  # `text` alone does not tell: any derivation may have an attribute of that
+  # name, so the builder must be writeText's own.
+  plainText = (bp.writeText "x" "").buildCommand;
+  isText =
+    src:
+    lib.isDerivation src
+    && src ? text
+    && (src.buildCommand or null) == plainText
+    && (src.destination or "") == ""
+    && (src.checkPhase or "") == "";
+  isBuilt = src: lib.any (c: c ? outputs) (lib.attrValues (builtins.getContext "${src}"));
+  needsBuild = e: !(isText e.src) && isBuilt e.src;
+  inherit (config.system.build) fileEntries fontEntries;
 in
 {
   system.build.document = checked;
+
+  # The closure as data: everything `toplevel` is made of that evaluation
+  # alone knows, for runtime/assemble.ps1 to put together where there is no
+  # POSIX shell to build with. `needsBuild` names what it cannot carry.
+  system.build.manifest = withWarnings {
+    version = 1;
+    # A string, so that it reaches the machine as Nix wrote it.
+    document = builtins.toJSON checked;
+    runtime = "${winpkgsSrc}/runtime";
+    files = map (
+      e:
+      {
+        name = e.closureName;
+        inherit (e) target;
+      }
+      // (if isText e.src then { inherit (e.src) text; } else { source = "${e.src}"; })
+    ) (lib.filter (e: !needsBuild e) fileEntries);
+    forbidden = forbiddenInFiles;
+    needsBuild =
+      map (e: "file ${e.target}") (lib.filter needsBuild fileEntries)
+      ++ map (e: "font ${e.name}") fontEntries
+      ++ lib.optional (wslToplevel != null) "the WSL distro (wsl.enable)";
+  };
 
   system.build.configJson = bp.runCommand "winpkgs-${cfg.name}.json" { } ''
     ${bp.jq}/bin/jq . ${rawJson} > $out
