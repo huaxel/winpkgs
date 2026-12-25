@@ -7,7 +7,7 @@ permissions:
   contents: read
 env:
   NIX_REV: ee87bd6f9a465efa8df04d47cbda5c1109c00d36
-  WINPKGS_REV: 3deb9e966479c31f4a161f5f7a8a9f8455ab8be5
+  WINPKGS_REV: f5d9a99d6a3948e076f7b55d759fbc5ebb05142c
 jobs:
   build:
     name: cross-build nix.exe

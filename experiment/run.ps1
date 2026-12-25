@@ -20,6 +20,7 @@ function Write-Flake([string]$body) {
     [IO.File]::WriteAllText("$cfg\flake.nix", @"
 {
   inputs.winpkgs.url = "github:huaxel/winpkgs/$env:WINPKGS_REV";
+  $script:inputs
   outputs = { self, winpkgs }: {
     windowsConfigurations.ci = winpkgs.lib.windowsSystem {
       modules = [ ({ pkgs, ... }: { winpkgs.name = "ci"; winpkgs.backend = "scoop"; environment.systemPackages = [ pkgs.just ]; }) ];
@@ -81,4 +82,24 @@ Check 'back to the locked configuration' ((Run '7-relock' @('home', 'switch')) -
 Check 'jq is back at the locked version' ((Ver jq) -eq $jqLocked)
 Check 'locked manifest restored' (Test-Path "$scoop\buckets\winpkgs\bucket\jq.json")
 $null = Run '8-plan' @('home', 'plan'); Check 'plan after relock has nothing to do' (Quiet '8-plan')
+
+Write-Flake ('winpkgs.backend = "scoop"; ' + $pk + ' scoop.packages = [ { name = "jq"; version = "1.7.1"; } ];')
+Check 'pin jq while the locked one is installed' ((Run '9-pin-locked' @('home', 'switch')) -eq 0)
+Check 'jq went from locked to 1.7.1' ((Ver jq) -eq '1.7.1')
+
+$script:inputs = 'inputs.winpkgs.inputs.scoop-main.url = "github:ScoopInstaller/Main/9f6528bc8e2b4a1e3b50a24d3284463a6fd85b3b";'
+Write-Flake $lockBody
+Check 'an October lock of scoop-main' ((Run '10-old-lock' @('home', 'switch')) -eq 0)
+Check "ripgrep is October's 15.2.0 ($(Ver ripgrep))" ((Ver ripgrep) -eq '15.2.0')
+& pwsh -NoProfile -File "$scoop\apps\scoop\current\bin\scoop.ps1" update *> "$results\11-update.log"
+& pwsh -NoProfile -File "$scoop\apps\scoop\current\bin\scoop.ps1" update --all *>> "$results\11-update.log"
+$real = (Get-Content "$scoop\buckets\main\bucket\ripgrep.json" -Raw | ConvertFrom-Json).version
+Check "scoop update --all leaves ripgrep at the lock ($(Ver ripgrep); the real bucket has $real)" ((Ver ripgrep) -eq '15.2.0' -and $real -ne '15.2.0')
+$null = Run '12-plan' @('home', 'plan'); Check 'plan after scoop update has nothing to do' (Quiet '12-plan')
+$script:inputs = ''
+Write-Flake $lockBody
+Check 'move the lock forward' ((Run '13-new-lock' @('home', 'switch')) -eq 0)
+Check "ripgrep followed the lock ($(Ver ripgrep))" ((Ver ripgrep) -eq '16.0.0' -and (Runs rg))
+Check 'home rollback' ((Run '14-rollback' @('home', 'rollback')) -eq 0)
+Check "rollback brought 15.2.0 back ($(Ver ripgrep))" ((Ver ripgrep) -eq '15.2.0' -and (Runs rg))
 exit 0
