@@ -1,0 +1,96 @@
+# Build a native nix.exe for Windows and publish it as a release of this
+# repository, for evaluating a configuration without WSL (docs: installation).
+# The Nix project publishes none.
+#
+# A tag `nix-windows-*` starts it; the Nix commit is the one below. What is
+# tested on Windows is the very archive that is published, and nothing is
+# published unless that passes.
+name: nix-windows
+on:
+  push:
+    tags: ["nix-windows-*"]
+
+permissions:
+  contents: read
+
+env:
+  NIX_REV: ee87bd6f9a465efa8df04d47cbda5c1109c00d36
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@v14
+      - name: Build
+        run: |
+          nix build "github:NixOS/nix/$NIX_REV#nix-cli-x86_64-w64-mingw32" -o nix-cli --print-build-logs
+      - name: Package
+        run: |
+          mkdir -p nix out
+          cp -L --no-preserve=mode nix-cli/bin/nix.exe nix-cli/bin/*.dll* nix/
+          curl -sSfL "https://raw.githubusercontent.com/NixOS/nix/$NIX_REV/COPYING" -o nix/COPYING
+          sed "s/@REV@/$NIX_REV/g" nix-windows/README.txt > nix/README.txt
+          (cd nix && zip -q -X -9 "../out/$GITHUB_REF_NAME-x86_64.zip" -- *)
+      - name: Sources
+        run: |
+          nix derivation show -r "github:NixOS/nix/$NIX_REV#nix-cli-x86_64-w64-mingw32" > drvs.json
+          nix path-info -r ./nix-cli > runtime.txt
+          name="$GITHUB_REF_NAME-sources"
+          mkdir "$name"
+          readlink -f nix-cli/bin/nix.exe nix-cli/bin/*.dll* > shipped.txt
+          python3 nix-windows/sources.py drvs.json runtime.txt shipped.txt "$name"
+          cp nix/README.txt nix/COPYING "$name/"
+          tar --sort=name --owner=0 --group=0 --mtime=@1 -cJf "out/$name.tar.xz" "$name"
+          cd out && sha256sum -- * | tee SHA256SUMS && ls -la
+      - uses: actions/upload-artifact@v4
+        with: { name: release, path: out }
+
+  test:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: release, path: out }
+      - name: Plan the example home configuration with it
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Expand-Archive "out/$env:GITHUB_REF_NAME-x86_64.zip" C:\nix-test
+          C:\nix-test\nix.exe --version
+          New-Item -ItemType Directory C:\cfg | Out-Null
+          Set-Content C:\cfg\flake.nix @"
+          { inputs.winpkgs.url = "github:$env:GITHUB_REPOSITORY/$env:GITHUB_SHA";
+            outputs = { winpkgs, ... }: {
+              windowsHomeConfigurations."test@test" = winpkgs.lib.homeConfiguration { modules = [ "`${winpkgs}/example/home.nix" ]; };
+            }; }
+          "@
+          powershell -NoProfile -ExecutionPolicy Bypass -File runtime/bootstrap.ps1
+          ./runtime/cli.ps1 home plan -Flake C:\cfg -Home test@test -Nix C:\nix-test\nix.exe *>&1 | Tee-Object plan.log
+          if ($LASTEXITCODE) { throw "plan failed ($LASTEXITCODE)" }
+          if (-not (Select-String -Path plan.log -Pattern 'nerd-fonts-jetbrains-mono' -Quiet)) { throw 'the plan does not have the font' }
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: release, path: out }
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd out && sha256sum -c SHA256SUMS)
+          printf '%s\n' \
+            "A native \`nix.exe\` for evaluating winpkgs configurations on Windows without WSL." "" \
+            "**Unofficial and experimental.** Built by this repository's workflow from [NixOS/nix@${NIX_REV:0:7}](https://github.com/NixOS/nix/commit/$NIX_REV); the Nix project does not publish or support it. It evaluates, and builds next to nothing." "" \
+            "The \`-sources\` archive is the source of Nix and of the libraries beside it, as their licences ask." "" \
+            '```' "$(cat out/SHA256SUMS)" '```' > notes.md
+          gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --prerelease \
+            --title "Nix for Windows, unofficial (${GITHUB_REF_NAME#nix-windows-})" --notes-file notes.md

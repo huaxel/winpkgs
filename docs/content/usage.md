@@ -62,14 +62,12 @@ distro:
 winpkgs home plan -Nix C:\nix\nix.exe      # once; or set winpkgs.cli.nix
 ```
 
-Nix has no Windows release yet: the binary is cross-built from its master
-branch (`nix build github:NixOS/nix#nix-cli-x86_64-w64-mingw32`, on Linux).
-Nothing can be built this way, so a configuration with fonts, files a
-derivation generates (`programs.gh`, most `settings` options), or a WSL distro
-is refused, naming what needs the build.
+Nothing can be built this way. JSON, YAML and TOML settings and most fonts do
+not need it: evaluation writes the one and fetches the other. A few fonts, files
+made by any other derivation, and a WSL distro do, and are refused by name.
 
-The very first run has no `winpkgs` command yet; `runtime\cli.ps1` in a
-checkout of winpkgs is the same thing.
+Where to get a `nix.exe`, and the very first run, are under
+[Installation](installation.html#without-wsl-experimental).
 
 ### With WSL
 

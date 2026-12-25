@@ -68,9 +68,10 @@ in
       description = ''
         Experimental: a native Windows `nix.exe` for the `winpkgs` command to
         evaluate with, instead of the WSL distribution. `%VAR%` references are
-        expanded on use. The closure is then assembled without building, so a
-        configuration with fonts, files a derivation generates, or a WSL distro
-        is refused, naming them. `null` evaluates and builds in `distro`.
+        expanded on use. The closure is then assembled without building:
+        settings files and most fonts work, and what does need a build -- some
+        fonts, files made by other derivations, a WSL distro -- is refused,
+        naming it. `null` evaluates and builds in `distro`.
       '';
     };
   };

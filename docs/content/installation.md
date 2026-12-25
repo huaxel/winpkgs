@@ -110,6 +110,66 @@ not a workstation; add ordinary NixOS modules for anything more.
 `nixosConfigurations` if you like), and the closure links its toplevel as
 `result/wsl`. `switch` activates the distro first, then the machine.
 
+## Without WSL (experimental)
+
+The Nix project has no Windows release. This repository builds one from Nix's
+master branch, for evaluating configurations and nothing else, and publishes it
+under [Releases](https://github.com/huaxel/winpkgs/releases) as
+`nix-windows-<date>`, with checksums and sources. It is unofficial; Nix's own
+answer on Windows is WSL.
+
+In a PowerShell window that is not elevated, get Nix and the winpkgs runtime:
+
+```powershell
+$release = 'nix-windows-20261224'
+$zip = "$env:TEMP\$release.zip"
+$base = "https://github.com/huaxel/winpkgs/releases/download/$release"
+Invoke-WebRequest "$base/$release-x86_64.zip" -OutFile $zip -UseBasicParsing
+(Get-FileHash $zip).Hash      # compare with SHA256SUMS on the release page
+Expand-Archive $zip "$env:LOCALAPPDATA\Programs\nix"
+
+Invoke-WebRequest https://github.com/huaxel/winpkgs/archive/refs/heads/dev.zip -OutFile "$env:TEMP\winpkgs.zip" -UseBasicParsing
+Expand-Archive "$env:TEMP\winpkgs.zip" "$env:TEMP\winpkgs"
+$runtime = "$env:TEMP\winpkgs\winpkgs-dev\runtime"
+powershell -NoProfile -ExecutionPolicy Bypass -File "$runtime\bootstrap.ps1"   # PowerShell 7 and the winget module
+```
+
+For {option}`winpkgs.backend` `= "scoop"`, install [Scoop](https://scoop.sh) too.
+
+Then write a flake, in `%USERPROFILE%\config\flake.nix` say, with your Windows
+user name in place of `me`:
+
+```nix
+{
+  inputs.winpkgs.url = "github:huaxel/winpkgs/dev";
+
+  outputs = { winpkgs, ... }: {
+    windowsHomeConfigurations."me@desktop" = winpkgs.lib.homeConfiguration {
+      modules = [
+        ({ pkgs, ... }: {
+          winpkgs.name = "me@desktop";
+          winpkgs.cli.flake = ''%USERPROFILE%\config'';
+          winpkgs.cli.nix = ''%LOCALAPPDATA%\Programs\nix\nix.exe'';
+
+          home.packages = [ pkgs.ripgrep pkgs.nerd-fonts.jetbrains-mono ];
+          programs.starship.enable = true;
+        })
+      ];
+    };
+  };
+}
+```
+
+See what it would do, then do it:
+
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File "$runtime\cli.ps1" home plan -Home me@desktop -Flake "$HOME\config" -Nix "$env:LOCALAPPDATA\Programs\nix\nix.exe"
+pwsh -NoProfile -ExecutionPolicy Bypass -File "$runtime\cli.ps1" home switch -Home me@desktop -Flake "$HOME\config" -Nix "$env:LOCALAPPDATA\Programs\nix\nix.exe"
+```
+
+From the next terminal on it is `winpkgs home switch`. In a Git repository,
+`git add` a new file before Nix can see it.
+
 ## A machine with nothing on it
 
 `install.ps1` takes a Windows install that has just finished setting itself up
